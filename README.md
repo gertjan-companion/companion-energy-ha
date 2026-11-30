@@ -63,6 +63,8 @@ Submit real-time telemetry for an asset.
 | `power_kw` | float | | Instantaneous power (mutually exclusive with energy fields) |
 | `consumption_kwh` | float | | Cumulative consumption counter (mutually exclusive with `power_kw`) |
 | `injection_kwh` | float | | Cumulative injection counter (mutually exclusive with `power_kw`) |
+| `inlet_temperature_celsius` | float | | Measured inlet temperature in °C (thermal storage only) |
+| `outlet_temperature_celsius` | float | | Measured outlet or tank probe temperature in °C (thermal storage only) |
 
 Example automation:
 
@@ -73,6 +75,16 @@ action:
       customer_id: "789e4567-e89b-12d3-a456-426614174000"
       asset_id: "456e4567-e89b-12d3-a456-426614174000"
       soc: "{{ states('sensor.my_battery_soc') | float / 100 }}"
+```
+
+For thermal storage, configure an **API** integration for the tank in Companion Energy and select its customer in Home Assistant. Send either temperature or both. For one tank probe, send its reading as `outlet_temperature_celsius`: Companion uses the outlet sensor to calculate the heat stored in the tank. Use °C even if Home Assistant displays your sensor in °F. Skip the action if the sensor is unavailable.
+
+```yaml
+action: companion_energy.submit_telemetry
+data:
+  customer_id: "YOUR_CUSTOMER_UUID"
+  asset_id: "YOUR_THERMAL_STORAGE_ASSET_UUID"
+  outlet_temperature_celsius: "{{ states('sensor.hot_water_temperature') | float }}"
 ```
 
 ## Hardware integration guides
