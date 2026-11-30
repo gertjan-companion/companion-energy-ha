@@ -20,6 +20,7 @@ API_PATH_CUSTOMERS = "/customers"
 API_PATH_ASSETS = "/customer/{customer_id}/assets"
 API_PATH_ASSET_SETPOINT = "/customer/{customer_id}/assets/{asset_id}/setpoint"
 API_PATH_ENERGY_INTERVALS = "/customer/{customer_id}/assets/{asset_id}/energy-intervals"
+API_PATH_INTERVAL_DATA = "/customer/{customer_id}/assets/{asset_id}/interval-data"
 API_PATH_TELEMETRY = "/customer/{customer_id}/assets/{asset_id}/telemetry"
 
 # "Visit device" link — the asset's page in the Companion Energy dashboard, not
@@ -58,6 +59,7 @@ STEERING_STATES = [
 # HA service names
 SERVICE_SUBMIT_TELEMETRY = "submit_telemetry"
 SERVICE_SUBMIT_ENERGY_INTERVALS = "submit_energy_intervals"
+SERVICE_SUBMIT_HEAT_INTERVALS = "submit_heat_intervals"
 
 # hass.data keys
 DATA_API_CLIENT = "api_client"

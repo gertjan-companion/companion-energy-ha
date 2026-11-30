@@ -11,6 +11,7 @@ from .const import (
     API_PATH_ASSETS,
     API_PATH_CUSTOMERS,
     API_PATH_ENERGY_INTERVALS,
+    API_PATH_INTERVAL_DATA,
     API_PATH_TELEMETRY,
     SETPOINT_SCHEDULE_LIMIT,
 )
@@ -113,6 +114,25 @@ class CompanionEnergyApiClient:
         if injection is not None:
             payload["injection"] = injection
         return await self._request("POST", path, json=payload)
+
+    async def submit_heat_intervals(
+        self, customer_id: str, asset_id: str, points: list[dict]
+    ) -> dict:
+        """Upload heat produced, as thermal kWh per interval."""
+        path = API_PATH_INTERVAL_DATA.format(customer_id=customer_id, asset_id=asset_id)
+        return await self._request(
+            "POST",
+            path,
+            json={
+                "series": [
+                    {
+                        "type": "heat_energy",
+                        "direction": "injection",
+                        "points": points,
+                    }
+                ]
+            },
+        )
 
     # ------------------------------------------------------------------
     # Internal helpers

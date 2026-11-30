@@ -78,6 +78,7 @@ action:
 ## Hardware integration guides
 
 - [Huawei Solar (EMMA + LUNA2000 + SUN2000)](docs/huawei-solar-setup.md) — telemetry push and steering automations
+- [Electric boilers](docs/e-boiler-setup.md) — report electricity use and measured heat output, and read steering targets
 
 ## Development
 

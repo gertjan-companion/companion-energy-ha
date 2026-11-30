@@ -18,6 +18,7 @@ from .const import (
     DATA_ASSET_COORDINATORS,
     DOMAIN,
     SERVICE_SUBMIT_ENERGY_INTERVALS,
+    SERVICE_SUBMIT_HEAT_INTERVALS,
     SERVICE_SUBMIT_TELEMETRY,
 )
 
@@ -41,6 +42,25 @@ _SUBMIT_ENERGY_INTERVALS_SCHEMA = vol.Schema(
         vol.Required("asset_id"): _UUID_FIELD,
         vol.Optional("consumption"): [_ENERGY_DATA_POINT_SCHEMA],
         vol.Optional("injection"): [_ENERGY_DATA_POINT_SCHEMA],
+    }
+)
+
+_SUBMIT_HEAT_INTERVALS_SCHEMA = vol.Schema(
+    {
+        vol.Required("customer_id"): _UUID_FIELD,
+        vol.Required("asset_id"): _UUID_FIELD,
+        vol.Required("points"): vol.All(
+            [
+                {
+                    vol.Required("timestamp_utc"): str,
+                    vol.Required("value"): vol.All(
+                        vol.Coerce(float),
+                        vol.Range(min=0, max=float("inf"), max_included=False),
+                    ),
+                }
+            ],
+            vol.Length(min=1),
+        ),
     }
 )
 
@@ -105,6 +125,23 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
             },
         )
 
+    async def handle_submit_heat_intervals(call: ServiceCall) -> None:
+        customer_id: str = call.data["customer_id"]
+        asset_id: str = call.data["asset_id"]
+        for entry_data in hass.data.get(DOMAIN, {}).values():
+            if customer_id in entry_data[DATA_ASSET_COORDINATORS]:
+                api_client: CompanionEnergyApiClient = entry_data[DATA_API_CLIENT]
+                break
+        else:
+            raise ServiceValidationError("Companion Energy customer is not configured.")
+
+        try:
+            await api_client.submit_heat_intervals(
+                customer_id, asset_id, call.data["points"]
+            )
+        except CompanionEnergyApiError as exc:
+            raise HomeAssistantError(f"Heat interval submission failed: {exc}") from exc
+
     async def handle_submit_telemetry(call: ServiceCall) -> None:
         customer_id: str = call.data["customer_id"]
         asset_id: str = call.data["asset_id"]
@@ -164,6 +201,12 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
         SERVICE_SUBMIT_ENERGY_INTERVALS,
         handle_submit_energy_intervals,
         schema=_SUBMIT_ENERGY_INTERVALS_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SUBMIT_HEAT_INTERVALS,
+        handle_submit_heat_intervals,
+        schema=_SUBMIT_HEAT_INTERVALS_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,
