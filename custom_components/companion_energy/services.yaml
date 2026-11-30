@@ -42,6 +42,32 @@ submit_energy_intervals:
       selector:
         object:
 
+submit_heat_intervals:
+  name: Submit heat intervals
+  description: Upload measured heat output for an asset, such as an electric boiler.
+  fields:
+    customer_id:
+      name: Customer ID
+      description: UUID of the customer that owns the asset.
+      required: true
+      selector:
+        text:
+    asset_id:
+      name: Asset ID
+      description: UUID of the asset that produced the heat.
+      required: true
+      selector:
+        text:
+    points:
+      name: Heat output data points
+      description: >
+        List of points with timestamp_utc and value. Use the UTC interval start
+        and the heat produced during that interval in thermal kWh, not a cumulative total.
+        Match the granularity of the asset's Companion API integration.
+      required: true
+      selector:
+        object:
+
 submit_telemetry:
   name: Submit Telemetry
   description: >
