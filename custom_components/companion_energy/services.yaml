@@ -71,7 +71,7 @@ submit_heat_intervals:
 submit_telemetry:
   name: Submit Telemetry
   description: >
-    Push real-time telemetry data (power, SOC, or energy) to the
+    Push real-time telemetry data (power, SOC, energy, or temperature) to the
     Companion Energy API for a specific asset.
   fields:
     customer_id:
@@ -133,3 +133,21 @@ submit_telemetry:
       selector:
         number:
           mode: box
+    inlet_temperature_celsius:
+      name: Inlet temperature
+      description: Measured inlet temperature. Only for thermal storage assets.
+      selector:
+        number:
+          mode: box
+          min: -273.15
+          step: any
+          unit_of_measurement: "°C"
+    outlet_temperature_celsius:
+      name: Outlet temperature
+      description: Measured outlet or tank probe temperature. Only for thermal storage assets.
+      selector:
+        number:
+          mode: box
+          min: -273.15
+          step: any
+          unit_of_measurement: "°C"

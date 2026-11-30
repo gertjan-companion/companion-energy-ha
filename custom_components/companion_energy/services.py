@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
@@ -64,6 +65,13 @@ _SUBMIT_HEAT_INTERVALS_SCHEMA = vol.Schema(
     }
 )
 
+
+def _temperature_celsius(value: float) -> float:
+    if not math.isfinite(value) or value < -273.15:
+        raise vol.Invalid("Temperature must be finite and at least -273.15 °C.")
+    return value
+
+
 _SUBMIT_TELEMETRY_SCHEMA = vol.Schema(
     {
         vol.Required("customer_id"): _UUID_FIELD,
@@ -73,6 +81,12 @@ _SUBMIT_TELEMETRY_SCHEMA = vol.Schema(
         vol.Optional("power_kw"): vol.Coerce(float),
         vol.Optional("consumption_kwh"): vol.Coerce(float),
         vol.Optional("injection_kwh"): vol.Coerce(float),
+        vol.Optional("inlet_temperature_celsius"): vol.All(
+            vol.Coerce(float), _temperature_celsius
+        ),
+        vol.Optional("outlet_temperature_celsius"): vol.All(
+            vol.Coerce(float), _temperature_celsius
+        ),
     }
 )
 
@@ -87,6 +101,12 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
         if not entry_data:
             raise HomeAssistantError("Companion Energy integration is not loaded.")
         return entry_data[DATA_API_CLIENT]
+
+    def _get_customer_entry_data(customer_id: str) -> dict:
+        for entry_data in hass.data.get(DOMAIN, {}).values():
+            if customer_id in entry_data[DATA_ASSET_COORDINATORS]:
+                return entry_data
+        raise ServiceValidationError("Companion Energy customer is not configured.")
 
     async def handle_submit_energy_intervals(call: ServiceCall) -> None:
         customer_id: str = call.data["customer_id"]
@@ -128,12 +148,7 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
     async def handle_submit_heat_intervals(call: ServiceCall) -> None:
         customer_id: str = call.data["customer_id"]
         asset_id: str = call.data["asset_id"]
-        for entry_data in hass.data.get(DOMAIN, {}).values():
-            if customer_id in entry_data[DATA_ASSET_COORDINATORS]:
-                api_client: CompanionEnergyApiClient = entry_data[DATA_API_CLIENT]
-                break
-        else:
-            raise ServiceValidationError("Companion Energy customer is not configured.")
+        api_client = _get_customer_entry_data(customer_id)[DATA_API_CLIENT]
 
         try:
             await api_client.submit_heat_intervals(
@@ -160,8 +175,8 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
             if k not in ("customer_id", "asset_id") and v is not None
         }
 
-        entry_data = hass.data.get(DOMAIN, {}).get(entry.entry_id)
-        api_client = _get_api_client(entry.entry_id)
+        entry_data = _get_customer_entry_data(customer_id)
+        api_client = entry_data[DATA_API_CLIENT]
 
         try:
             result = await api_client.submit_telemetry(customer_id, asset_id, payload)
@@ -182,11 +197,11 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
         # If SOC was submitted and succeeded, update the coordinator immediately
         submitted_soc: float | None = payload.get("soc")
-        if submitted_soc is not None and entry_data:
+        if submitted_soc is not None:
             results = result.get("results", {})
             soc_success = results.get("soc", {}).get("success", False)
             if soc_success:
-                asset_coordinators = (entry_data or {}).get(DATA_ASSET_COORDINATORS, {})
+                asset_coordinators = entry_data[DATA_ASSET_COORDINATORS]
                 coordinator = asset_coordinators.get(customer_id)
                 if coordinator and coordinator.data:
                     updated_data = dict(coordinator.data)
