@@ -174,6 +174,11 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
             for k, v in call.data.items()
             if k not in ("customer_id", "asset_id") and v is not None
         }
+        temperature_fields = [
+            field
+            for field in ("inlet_temperature_celsius", "outlet_temperature_celsius")
+            if field in payload
+        ]
 
         entry_data = _get_customer_entry_data(customer_id)
         api_client = entry_data[DATA_API_CLIENT]
@@ -181,9 +186,16 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
         try:
             result = await api_client.submit_telemetry(customer_id, asset_id, payload)
         except CompanionEnergyApiError as exc:
+            if exc.status == 422 and temperature_fields:
+                raise HomeAssistantError(
+                    "The Customer API rejected the telemetry request (HTTP 422). "
+                    "Temperature upload requires Customer API support for the temperature fields. "
+                    "If your API supports them, check the other values and timestamp."
+                ) from exc
             raise HomeAssistantError(f"Telemetry submission failed: {exc}") from exc
 
         _LOGGER.debug("Telemetry result for %s: %s", asset_id, result)
+        results = result.get("results", {})
 
         # Fire event so automations can react
         hass.bus.async_fire(
@@ -191,14 +203,13 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
             {
                 "asset_id": asset_id,
                 "customer_id": customer_id,
-                "results": result.get("results", {}),
+                "results": results,
             },
         )
 
         # If SOC was submitted and succeeded, update the coordinator immediately
         submitted_soc: float | None = payload.get("soc")
         if submitted_soc is not None:
-            results = result.get("results", {})
             soc_success = results.get("soc", {}).get("success", False)
             if soc_success:
                 asset_coordinators = entry_data[DATA_ASSET_COORDINATORS]
@@ -210,6 +221,17 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
                         asset_id: submitted_soc,
                     }
                     coordinator.async_set_updated_data(updated_data)
+
+        unconfirmed = [
+            field
+            for field in temperature_fields
+            if results.get(field, {}).get("success") is not True
+        ]
+        if unconfirmed:
+            raise HomeAssistantError(
+                "The Customer API did not confirm temperature upload for: "
+                f"{', '.join(unconfirmed)}. Check API support and telemetry results."
+            )
 
     hass.services.async_register(
         DOMAIN,

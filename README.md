@@ -77,7 +77,15 @@ action:
       soc: "{{ states('sensor.my_battery_soc') | float / 100 }}"
 ```
 
-For thermal storage, configure an **API** integration for the tank in Companion Energy and select its customer in Home Assistant. Send either temperature or both. For one tank probe, send its reading as `outlet_temperature_celsius`: Companion uses the outlet sensor to calculate the heat stored in the tank. Use °C even if Home Assistant displays your sensor in °F. Skip the action if the sensor is unavailable.
+#### Thermal storage temperature
+
+**Requires server support.** The published Companion Customer API does not currently list either temperature field. Do not enable a temperature automation unless your Customer API supports those fields.
+
+- An API without temperature support can return HTTP 422 for a temperature-only request. Adding power or energy is not a workaround: the API can accept those values and ignore temperature.
+- The action reports an error unless the API confirms each submitted temperature. Other readings in the same request may still succeed.
+- This action does not create Home Assistant sensors or upload heat into or out of the tank or its calculated thermal state of charge.
+
+If your API supports temperature upload, select the tank's customer in Home Assistant. Use `outlet_temperature_celsius` for a single tank probe. Companion uses the outlet reading to calculate stored heat. Send readings in °C. Skip the action if the probe is unavailable.
 
 ```yaml
 action: companion_energy.submit_telemetry

@@ -8,6 +8,7 @@ import voluptuous as vol
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.companion_energy.api_client import CompanionEnergyApiClient
 from custom_components.companion_energy.services import async_register_services
@@ -62,13 +63,54 @@ async def test_submit_heat_intervals_posts_thermal_output(tmp_path):
     ]
 
 
-async def test_submit_telemetry_sends_temperatures_for_the_selected_customer(tmp_path):
+@pytest.mark.parametrize(
+    ("status", "body", "power", "error"),
+    [
+        (
+            200,
+            {
+                "results": {
+                    "inlet_temperature_celsius": {"success": True},
+                    "outlet_temperature_celsius": {"success": True},
+                }
+            },
+            {},
+            None,
+        ),
+        (
+            422,
+            {"detail": "At least one telemetry value must be provided"},
+            {},
+            "requires Customer API support",
+        ),
+        (
+            200,
+            {"results": {"power": {"success": True}}},
+            {"power_kw": 1.5},
+            "did not confirm temperature",
+        ),
+        (
+            207,
+            {
+                "results": {
+                    "inlet_temperature_celsius": {"success": True},
+                    "outlet_temperature_celsius": {"success": False},
+                }
+            },
+            {},
+            "did not confirm temperature.*outlet_temperature_celsius",
+        ),
+    ],
+)
+async def test_submit_telemetry_checks_temperatures_for_the_selected_customer(
+    tmp_path, status, body, power, error
+):
     received = []
     tank = "29679551-8e6c-4adf-8d7b-5b6b2475eb5b"
 
     async def receive(request):
         received.append((request.headers["Authorization"], await request.json()))
-        return web.json_response({})
+        return web.json_response(body, status=status)
 
     app = web.Application()
     app.router.add_post(f"/v2/customer/{CUSTOMER}/assets/{tank}/telemetry", receive)
@@ -84,22 +126,31 @@ async def test_submit_telemetry_sends_temperatures_for_the_selected_customer(tmp
             },
         }
         async_register_services(hass, SimpleNamespace(entry_id="first_entry"))
-        await hass.services.async_call(
-            "companion_energy",
-            "submit_telemetry",
-            {
-                "customer_id": CUSTOMER,
-                "asset_id": tank,
-                "inlet_temperature_celsius": 0,
-                "outlet_temperature_celsius": "47.25",
-            },
-            blocking=True,
-        )
+        data = {
+            "customer_id": CUSTOMER,
+            "asset_id": tank,
+            "inlet_temperature_celsius": 0,
+            "outlet_temperature_celsius": "47.25",
+            **power,
+        }
+        if error is None:
+            await hass.services.async_call(
+                "companion_energy", "submit_telemetry", data, blocking=True
+            )
+        else:
+            with pytest.raises(HomeAssistantError, match=error):
+                await hass.services.async_call(
+                    "companion_energy", "submit_telemetry", data, blocking=True
+                )
 
     assert received == [
         (
             "Bearer tank-key",
-            {"inlet_temperature_celsius": 0.0, "outlet_temperature_celsius": 47.25},
+            {
+                "inlet_temperature_celsius": 0.0,
+                "outlet_temperature_celsius": 47.25,
+                **power,
+            },
         )
     ]
 
