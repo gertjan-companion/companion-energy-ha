@@ -7,21 +7,33 @@ import math
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
+from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.util import dt as dt_util
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant, ServiceCall
 
 from .api_client import CompanionEnergyApiError
+from .backfill import HOUR, backfill_points
 from .const import (
     DATA_API_CLIENT,
     DATA_ASSET_COORDINATORS,
     DOMAIN,
+    SERVICE_BACKFILL_STATISTICS,
     SERVICE_SUBMIT_ENERGY_INTERVALS,
     SERVICE_SUBMIT_GAS_INTERVALS,
     SERVICE_SUBMIT_HEAT_INTERVALS,
     SERVICE_SUBMIT_TELEMETRY,
+)
+from .meter_link import (
+    LINK_KINDS,
+    STATISTICS_PERIOD,
+    SUPPORTED_GRANULARITIES,
+    api_granularity,
+    async_statistics,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -63,6 +75,20 @@ _SUBMIT_INTERVALS_SCHEMA = vol.Schema(
             ],
             vol.Length(min=1),
         ),
+    }
+)
+
+
+_INTERVAL_KINDS = [name for name, kind in LINK_KINDS.items() if kind.is_interval]
+
+_BACKFILL_STATISTICS_SCHEMA = vol.Schema(
+    {
+        vol.Required("customer_id"): _UUID_FIELD,
+        vol.Required("asset_id"): _UUID_FIELD,
+        vol.Required("entity_id"): cv.entity_id,
+        vol.Required("kind"): vol.In(_INTERVAL_KINDS),
+        vol.Required("start"): cv.datetime,
+        vol.Optional("end"): cv.datetime,
     }
 )
 
@@ -164,6 +190,49 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
         except CompanionEnergyApiError as exc:
             raise HomeAssistantError(f"Gas interval submission failed: {exc}") from exc
 
+    async def handle_backfill_statistics(call: ServiceCall) -> dict[str, Any]:
+        customer_id: str = call.data["customer_id"]
+        asset_id: str = call.data["asset_id"]
+        entity_id: str = call.data["entity_id"]
+        kind = LINK_KINDS[call.data["kind"]]
+        entry_data = _get_customer_entry_data(customer_id)
+        coordinator = entry_data[DATA_ASSET_COORDINATORS][customer_id]
+        asset = next(
+            (a for a in coordinator.data.get("assets", []) if a["uuid"] == asset_id),
+            None,
+        )
+        if asset is None:
+            raise ServiceValidationError("Asset not found for this customer.")
+        step = SUPPORTED_GRANULARITIES.get(api_granularity(asset) or "")
+        if step is None:
+            raise ServiceValidationError(
+                "The asset needs an API integration with a granularity of "
+                f"{', '.join(SUPPORTED_GRANULARITIES)}."
+            )
+
+        start = dt_util.as_utc(call.data["start"]).timestamp()
+        end = dt_util.as_utc(call.data.get("end") or dt_util.utcnow()).timestamp()
+        if start >= end:
+            raise ServiceValidationError("start must be before end.")
+
+        hour_rows = await async_statistics(hass, entity_id, kind, start - HOUR, "hour")
+        short_rows = await async_statistics(
+            hass, entity_id, kind, start - STATISTICS_PERIOD, "5minute"
+        )
+        points = backfill_points(hour_rows, short_rows, step, start, end)
+        if points:
+            try:
+                await entry_data[DATA_API_CLIENT].submit_interval_series(
+                    customer_id, asset_id, kind.series_type, kind.direction, points
+                )
+            except CompanionEnergyApiError as exc:
+                raise HomeAssistantError(f"Backfill failed: {exc}") from exc
+        return {
+            "points": len(points),
+            "first": points[0]["timestamp_utc"] if points else None,
+            "last": points[-1]["timestamp_utc"] if points else None,
+        }
+
     async def handle_submit_telemetry(call: ServiceCall) -> None:
         customer_id: str = call.data["customer_id"]
         asset_id: str = call.data["asset_id"]
@@ -257,6 +326,13 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
         SERVICE_SUBMIT_GAS_INTERVALS,
         handle_submit_gas_intervals,
         schema=_SUBMIT_INTERVALS_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_BACKFILL_STATISTICS,
+        handle_backfill_statistics,
+        schema=_BACKFILL_STATISTICS_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
     )
     hass.services.async_register(
         DOMAIN,

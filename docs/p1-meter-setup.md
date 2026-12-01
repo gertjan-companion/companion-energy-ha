@@ -99,4 +99,16 @@ Notes:
 
 ### History
 
-Home Assistant keeps 5-minute statistics for about 10 days and hourly statistics after that. To upload older history, read the long-term statistics of the gas meter sensor and send the differences between consecutive sums as points, in batches of up to 1000. Spread an hourly amount over twelve 5-minute points if the integration's granularity is 5 minutes.
+Upload older gas use with the `companion_energy.backfill_statistics` action, for example from **Developer tools → Actions**:
+
+```yaml
+action: companion_energy.backfill_statistics
+data:
+  customer_id: "YOUR_CUSTOMER_UUID"
+  asset_id: "YOUR_GAS_CONNECTION_ASSET_UUID"
+  entity_id: sensor.gas_meter_gas
+  kind: gas
+  start: "2026-01-01 00:00:00"
+```
+
+It reads Home Assistant's statistics for the sensor: the real 5-minute amounts for the last ~10 days, and before that each hour's amount spread evenly over its intervals. Hours during which Home Assistant was down are left out. The response reports how many points it sent and the first and last. Running it again, or over a period a meter link already sent, overwrites the same intervals with the same values.
