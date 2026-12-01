@@ -13,7 +13,6 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
-    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
     SelectOptionDict,
@@ -38,7 +37,7 @@ from .const import (
     DATA_ASSET_COORDINATORS,
     DOMAIN,
 )
-from .history import CONF_IMPORT_DATA
+from .history import CONF_IMPORT_SERIES, DATA_IMPORTER, SERIES_LABELS, series_key
 from .meter_link import LINK_KINDS, SUPPORTED_GRANULARITIES, api_granularity
 
 if TYPE_CHECKING:
@@ -253,22 +252,61 @@ class CompanionEnergyOptionsFlow(OptionsFlow):
     async def async_step_data_import(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Turn importing the assets' Companion data into statistics on or off."""
+        """Choose, per asset, which Companion series to import into statistics."""
         if user_input is not None:
             return self.async_create_entry(
                 data={
                     **self._entry.options,
-                    CONF_IMPORT_DATA: user_input[CONF_IMPORT_DATA],
+                    CONF_IMPORT_SERIES: user_input.get(CONF_IMPORT_SERIES, []),
                 }
             )
+
+        importer = (
+            self.hass.data.get(DOMAIN, {})
+            .get(self._entry.entry_id, {})
+            .get(DATA_IMPORTER)
+        )
+        if importer is None:
+            return self.async_abort(reason="not_loaded")
+        options: list[SelectOptionDict] = []
+        try:
+            for asset in importer.assets.values():
+                for series in await importer.async_available_series(asset):
+                    direction = series.get("direction")
+                    label = " ".join(
+                        part
+                        for part in (SERIES_LABELS[series["type"]], direction)
+                        if part
+                    )
+                    options.append(
+                        SelectOptionDict(
+                            value=series_key(asset["uuid"], series["type"], direction),
+                            label=f"{asset['name']}: {label} "
+                            f"({series.get('unit')}, {series.get('granularity')})",
+                        )
+                    )
+        except CompanionEnergyApiError:
+            return self.async_abort(reason="cannot_connect")
+        if not options:
+            return self.async_abort(reason="no_series")
+
+        available = {option["value"] for option in options}
+        current = [
+            key
+            for key in self._entry.options.get(CONF_IMPORT_SERIES, [])
+            if key in available
+        ]
         return self.async_show_form(
             step_id="data_import",
             data_schema=vol.Schema(
                 {
-                    vol.Required(
-                        CONF_IMPORT_DATA,
-                        default=self._entry.options.get(CONF_IMPORT_DATA, False),
-                    ): BooleanSelector()
+                    vol.Optional(CONF_IMPORT_SERIES, default=current): SelectSelector(
+                        SelectSelectorConfig(
+                            options=options,
+                            multiple=True,
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    )
                 }
             ),
         )

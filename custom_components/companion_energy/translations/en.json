@@ -73,9 +73,9 @@
       },
       "data_import": {
         "title": "Import Companion data",
-        "description": "Keep each asset's interval data from the Companion platform (energy, gas, heat) in Home Assistant's long-term statistics, for example to use in the Energy dashboard. Home Assistant re-imports the last 7 days every 3 hours, so late or corrected data is picked up. For older history, use the Import Companion data action.",
+        "description": "Choose, per asset, which of its series on the Companion platform to keep in Home Assistant's long-term statistics, for example to use in the Energy dashboard. Each series comes from the source Companion uses for it. The last 7 days are re-imported every 3 hours, so late or corrected data is picked up. For older history, use the Import Companion data action.",
         "data": {
-          "import_data": "Import Companion data"
+          "import_series": "Series to import"
         }
       }
     },
@@ -86,6 +86,11 @@
       "unit_not_energy": "This kind needs an energy sensor (Wh, kWh, MWh, ...).",
       "unit_not_volume": "Gas needs a volume sensor (m³, ft³, ...).",
       "granularity_unsupported": "Add an API integration to this asset in Companion Energy, with a granularity of 5, 15 or 30 minutes or 1 hour."
+    },
+    "abort": {
+      "not_loaded": "Load the integration first.",
+      "cannot_connect": "Could not read the assets' data from Companion Energy. Try again later.",
+      "no_series": "None of the assets has energy, gas or heat data on the Companion platform yet."
     }
   },
   "selector": {

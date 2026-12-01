@@ -23,7 +23,7 @@ from .const import (
 )
 from .coordinator import CompanionEnergyAssetCoordinator
 from .history import (
-    CONF_IMPORT_DATA,
+    CONF_IMPORT_SERIES,
     DATA_IMPORTER,
     CompanionDataImporter,
     async_register_import_action,
@@ -80,8 +80,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             for customer_id, coordinator in asset_coordinators.items()
             for asset in coordinator.data.get("assets", [])
         },
+        entry.options.get(CONF_IMPORT_SERIES, []),
     )
-    if entry.options.get(CONF_IMPORT_DATA):
+    if importer.selected:
         importer.async_start()
         entry.async_on_unload(importer.async_stop)
 

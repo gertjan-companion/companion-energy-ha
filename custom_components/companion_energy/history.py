@@ -30,7 +30,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-CONF_IMPORT_DATA = "import_data"
+# Chosen series, as series_key() strings. Nothing chosen means no import.
+CONF_IMPORT_SERIES = "import_series"
 DATA_IMPORTER = "importer"
 IMPORT_DAYS = 7
 IMPORT_EVERY = timedelta(hours=3)
@@ -53,6 +54,10 @@ def statistic_id(asset_uuid: str, series_type: str, direction: str | None) -> st
         f"{DOMAIN}:{asset_uuid.replace('-', '').lower()}_{series_type}"
         f"_{direction or 'total'}"
     )
+
+
+def series_key(asset_uuid: str, series_type: str, direction: str | None) -> str:
+    return f"{asset_uuid}|{series_type}|{direction or ''}"
 
 
 def _epoch(stamp: str) -> float:
@@ -121,12 +126,36 @@ class CompanionDataImporter:
         entry: ConfigEntry,
         api_client: CompanionEnergyApiClient,
         assets: dict[str, dict],
+        selected: list[str],
     ) -> None:
         self.hass = hass
         self._entry = entry
         self._client = api_client
         self.assets = assets  # asset uuid -> asset, with "customer_id"
+        self.selected = set(selected)  # series_key() strings
         self._unsub: CALLBACK_TYPE | None = None
+
+    def selected_assets(self) -> list[dict]:
+        """Assets with at least one chosen series."""
+        chosen = {key.split("|", 1)[0] for key in self.selected}
+        return [asset for uuid, asset in self.assets.items() if uuid in chosen]
+
+    async def async_available_series(self, asset: dict) -> list[dict]:
+        """The importable series the asset carries, from its last few days."""
+        now = datetime.now(UTC)
+        data = await self._client.get_interval_data(
+            asset["customer_id"],
+            asset["uuid"],
+            start=now - timedelta(days=3),
+            end=now,
+            types=list(SERIES_LABELS),
+        )
+        return [
+            series
+            for series in data.get("series") or []
+            if series.get("type") in SERIES_LABELS
+            and GRID_SECONDS.get(series.get("granularity") or "") is not None
+        ]
 
     def async_start(self) -> None:
         from homeassistant.helpers.event import async_track_time_interval
@@ -145,7 +174,7 @@ class CompanionDataImporter:
 
     async def _async_scheduled(self, _now: datetime | None = None) -> None:
         start = datetime.now(UTC) - timedelta(days=IMPORT_DAYS)
-        for asset in self.assets.values():
+        for asset in self.selected_assets():
             try:
                 await self.async_import_asset(asset, start)
             except CompanionEnergyAuthError:
@@ -157,7 +186,7 @@ class CompanionDataImporter:
                 )
 
     async def async_import_asset(self, asset: dict, start: datetime) -> int:
-        """Import the asset's series from *start* to now. Returns hours written."""
+        """Import the asset's chosen series from *start* to now. Returns hours written."""
         start = start.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
         data = await self._client.get_interval_data(
             asset["customer_id"],
@@ -169,6 +198,9 @@ class CompanionDataImporter:
         written = 0
         for series in data.get("series") or []:
             if series.get("type") not in SERIES_LABELS:
+                continue
+            key = series_key(asset["uuid"], series["type"], series.get("direction"))
+            if key not in self.selected:
                 continue
             hours = hourly_amounts(series)
             if not hours:
@@ -231,11 +263,14 @@ def async_register_import_action(hass: HomeAssistant) -> None:
         targets = [
             (importer, asset)
             for importer in importers
-            for uuid, asset in importer.assets.items()
-            if wanted in (None, uuid)
+            for asset in importer.selected_assets()
+            if wanted in (None, asset["uuid"])
         ]
         if not targets:
-            raise ServiceValidationError("No such Companion Energy asset.")
+            raise ServiceValidationError(
+                "No series chosen for import. Choose them under Configure → "
+                "Import Companion data into statistics."
+            )
         start = dt_util.as_utc(call.data["start"])
         hours = 0
         try:

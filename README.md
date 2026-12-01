@@ -59,7 +59,7 @@ Gas and heat need an API integration on the asset with a granularity of 5, 15 or
 
 ## Companion data in statistics
 
-Under **Configure → Import Companion data into statistics**, turn on importing each asset's interval data from the Companion platform: energy (per direction), gas volume, gas energy and heat. Each becomes a long-term statistic named after the asset, e.g. "Home energy consumption", with id `companion_energy:<asset id>_<type>_<direction>`. Use them in the **Energy dashboard**, or next to a local meter to compare.
+Under **Configure → Import Companion data into statistics**, choose per asset which of its interval series on the Companion platform to import: energy (per direction), gas volume, gas energy and heat. The list shows what each asset actually has. Each series comes from the source Companion uses for it. Each chosen series becomes a long-term statistic named after the asset, e.g. "Home energy consumption", with id `companion_energy:<asset id>_<type>_<direction>`. Use them in the **Energy dashboard**, or next to a local meter to compare.
 
 - Every 3 hours the last 7 days are re-imported, so data that reaches Companion late, or is corrected, is picked up.
 - For older history, run the `companion_energy.import_companion_data` action with a `start` (and optionally an `asset_id`). It imports up to now and returns how many hours it wrote.
