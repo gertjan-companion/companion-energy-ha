@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING
 
 import aiohttp
 
@@ -26,6 +27,9 @@ RETRY_AFTER_MAX_SECONDS = 60.0
 # Points per interval-data request. The API sets no limit of its own; this
 # keeps a catch-up or backfill of weeks of 5-minute points to sane requests.
 MAX_POINTS_PER_REQUEST = 1000
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -177,6 +181,24 @@ class CompanionEnergyApiClient:
         if result.get("series"):
             result = {**result, "points_stored": stored}
         return result
+
+    async def get_interval_data(
+        self,
+        customer_id: str,
+        asset_id: str,
+        *,
+        start: datetime,
+        end: datetime,
+        types: list[str],
+    ) -> dict:
+        """Read the asset's interval series of *types* in [start, end)."""
+        path = API_PATH_INTERVAL_DATA.format(customer_id=customer_id, asset_id=asset_id)
+        params = [
+            ("start", start.strftime("%Y-%m-%dT%H:%M:%SZ")),
+            ("end", end.strftime("%Y-%m-%dT%H:%M:%SZ")),
+            *(("type", series_type) for series_type in types),
+        ]
+        return await self._request("GET", path, params=params)
 
     # ------------------------------------------------------------------
     # Internal helpers

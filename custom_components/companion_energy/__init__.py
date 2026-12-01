@@ -22,6 +22,12 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import CompanionEnergyAssetCoordinator
+from .history import (
+    CONF_IMPORT_DATA,
+    DATA_IMPORTER,
+    CompanionDataImporter,
+    async_register_import_action,
+)
 from .meter_link import MeterLinkManager
 
 PLATFORMS = ["sensor"]
@@ -65,10 +71,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Linking or unlinking a meter changes the options: start over with them.
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
+    importer = CompanionDataImporter(
+        hass,
+        entry,
+        api_client,
+        {
+            asset["uuid"]: {**asset, "customer_id": customer_id}
+            for customer_id, coordinator in asset_coordinators.items()
+            for asset in coordinator.data.get("assets", [])
+        },
+    )
+    if entry.options.get(CONF_IMPORT_DATA):
+        importer.async_start()
+        entry.async_on_unload(importer.async_stop)
+
     hass.data[DOMAIN][entry.entry_id] = {
         DATA_API_CLIENT: api_client,
         DATA_ASSET_COORDINATORS: asset_coordinators,
         DATA_METER_LINKS: meter_links,
+        DATA_IMPORTER: importer,
     }
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -77,6 +98,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from . import services as svc
 
     svc.async_register_services(hass, entry)
+    async_register_import_action(hass)
 
     return True
 

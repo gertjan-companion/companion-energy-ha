@@ -48,7 +48,8 @@
         "title": "Companion Energy",
         "menu_options": {
           "add_link": "Link a meter to an asset",
-          "remove_link": "Unlink meters"
+          "remove_link": "Unlink meters",
+          "data_import": "Import Companion data into statistics"
         }
       },
       "add_link": {
@@ -68,6 +69,13 @@
         "title": "Unlink meters",
         "data": {
           "links": "Links to remove"
+        }
+      },
+      "data_import": {
+        "title": "Import Companion data",
+        "description": "Keep each asset's interval data from the Companion platform (energy, gas, heat) in Home Assistant's long-term statistics, for example to use in the Energy dashboard. Home Assistant re-imports the last 7 days every 3 hours, so late or corrected data is picked up. For older history, use the Import Companion data action.",
+        "data": {
+          "import_data": "Import Companion data"
         }
       }
     },

@@ -13,6 +13,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
     SelectOptionDict,
@@ -37,6 +38,7 @@ from .const import (
     DATA_ASSET_COORDINATORS,
     DOMAIN,
 )
+from .history import CONF_IMPORT_DATA
 from .meter_link import LINK_KINDS, SUPPORTED_GRANULARITIES, api_granularity
 
 if TYPE_CHECKING:
@@ -245,7 +247,31 @@ class CompanionEnergyOptionsFlow(OptionsFlow):
         menu = ["add_link"]
         if self._links:
             menu.append("remove_link")
+        menu.append("data_import")
         return self.async_show_menu(step_id="init", menu_options=menu)
+
+    async def async_step_data_import(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Turn importing the assets' Companion data into statistics on or off."""
+        if user_input is not None:
+            return self.async_create_entry(
+                data={
+                    **self._entry.options,
+                    CONF_IMPORT_DATA: user_input[CONF_IMPORT_DATA],
+                }
+            )
+        return self.async_show_form(
+            step_id="data_import",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_IMPORT_DATA,
+                        default=self._entry.options.get(CONF_IMPORT_DATA, False),
+                    ): BooleanSelector()
+                }
+            ),
+        )
 
     def _assets(self) -> dict[str, dict]:
         """Assets of the entry's customers, keyed by asset uuid."""

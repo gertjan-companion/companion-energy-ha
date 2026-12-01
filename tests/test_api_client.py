@@ -231,3 +231,24 @@ async def test_interval_points_are_sent_in_chunks_of_1000(client, mock_session):
     assert [len(chunk) for chunk in sent] == [1000, 1000, 500]
     assert [p for chunk in sent for p in chunk] == points
     assert result["points_stored"] == 2500
+
+
+async def test_get_interval_data_asks_for_each_type(client, mock_session):
+    from datetime import UTC, datetime
+
+    mock_session.request.return_value = _make_response(200, {"series": []})
+    await client.get_interval_data(
+        "c",
+        "a",
+        start=datetime(2026, 12, 1, tzinfo=UTC),
+        end=datetime(2026, 12, 2, tzinfo=UTC),
+        types=["energy", "gas_volume"],
+    )
+    call = mock_session.request.call_args
+    assert call.args == ("GET", f"{BASE_URL}/customer/c/assets/a/interval-data")
+    assert call.kwargs["params"] == [
+        ("start", "2026-12-01T00:00:00Z"),
+        ("end", "2026-12-02T00:00:00Z"),
+        ("type", "energy"),
+        ("type", "gas_volume"),
+    ]

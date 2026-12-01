@@ -9,6 +9,7 @@ A [Home Assistant](https://www.home-assistant.io/) custom integration for the [C
 - **Asset sensors** — power (kW), steering state, and state of charge (batteries) for every configured asset
 - **Telemetry service** — push power, energy counters, or SOC readings back to Companion Energy from automations
 - **Interval services** — upload energy, heat, or gas volume per interval
+- **Companion data in statistics** — import each asset's interval data from the Companion platform into Home Assistant, e.g. for the Energy dashboard
 - **Meter links** — upload a meter sensor (electricity counter, gas, heat) to an asset with no automations
 - **Steering automations** — apply CE setpoints to your hardware (see the [Huawei Solar setup guide](docs/huawei-solar-setup.md))
 
@@ -55,6 +56,14 @@ Each link adds an upload sensor to the asset's device, e.g. `sensor.home_gas_upl
 If the API refuses the key (revoked, replaced), Home Assistant asks for a new one under **Settings → Devices & Services**. Entering it resumes the uploads where they stopped.
 
 Gas and heat need an API integration on the asset with a granularity of 5, 15 or 30 minutes or 1 hour. They are computed from the recorder's 5-minute statistics, so missed intervals are sent after a restart. See the [P1 meter guide](docs/p1-meter-setup.md).
+
+## Companion data in statistics
+
+Under **Configure → Import Companion data into statistics**, turn on importing each asset's interval data from the Companion platform: energy (per direction), gas volume, gas energy and heat. Each becomes a long-term statistic named after the asset, e.g. "Home energy consumption", with id `companion_energy:<asset id>_<type>_<direction>`. Use them in the **Energy dashboard**, or next to a local meter to compare.
+
+- Every 3 hours the last 7 days are re-imported, so data that reaches Companion late, or is corrected, is picked up.
+- For older history, run the `companion_energy.import_companion_data` action with a `start` (and optionally an `asset_id`). It imports up to now and returns how many hours it wrote.
+- Data is imported per hour. Daily series land on the hour their day starts; series that report per quarter or month are left out.
 
 ## Entities
 

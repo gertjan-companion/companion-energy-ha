@@ -227,4 +227,23 @@ backfill_statistics:
       description: Upload up to this moment. Defaults to now.
       required: false
       selector:
+
+import_companion_data:
+  name: Import Companion data
+  description: >
+    Import assets' interval data from the Companion platform into Home
+    Assistant's statistics, from a start date to now. Re-importing overwrites
+    the same hours.
+  fields:
+    asset_id:
+      name: Asset ID
+      description: UUID of one asset. Leave empty for every asset of the integration.
+      required: false
+      selector:
+        text:
+    start:
+      name: Start
+      description: Import from this moment.
+      required: true
+      selector:
         datetime:
