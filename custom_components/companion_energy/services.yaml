@@ -68,6 +68,33 @@ submit_heat_intervals:
       selector:
         object:
 
+submit_gas_intervals:
+  name: Submit gas intervals
+  description: Upload measured gas consumption for a gas connection, such as from a P1 meter.
+  fields:
+    customer_id:
+      name: Customer ID
+      description: UUID of the customer that owns the gas connection.
+      required: true
+      selector:
+        text:
+    asset_id:
+      name: Asset ID
+      description: UUID of the gas connection asset.
+      required: true
+      selector:
+        text:
+    points:
+      name: Gas consumption data points
+      description: >
+        List of points with timestamp_utc and value. Use the UTC interval start
+        and the gas volume consumed during that interval (m³), not the cumulative
+        meter reading. Match the granularity of the asset's Companion API integration.
+        Sending a timestamp again overwrites it.
+      required: true
+      selector:
+        object:
+
 submit_telemetry:
   name: Submit Telemetry
   description: >

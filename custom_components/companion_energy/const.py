@@ -60,6 +60,7 @@ STEERING_STATES = [
 SERVICE_SUBMIT_TELEMETRY = "submit_telemetry"
 SERVICE_SUBMIT_ENERGY_INTERVALS = "submit_energy_intervals"
 SERVICE_SUBMIT_HEAT_INTERVALS = "submit_heat_intervals"
+SERVICE_SUBMIT_GAS_INTERVALS = "submit_gas_intervals"
 
 # hass.data keys
 DATA_API_CLIENT = "api_client"

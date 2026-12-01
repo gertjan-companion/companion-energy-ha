@@ -119,17 +119,33 @@ class CompanionEnergyApiClient:
         self, customer_id: str, asset_id: str, points: list[dict]
     ) -> dict:
         """Upload heat produced, as thermal kWh per interval."""
+        return await self._submit_interval_series(
+            customer_id, asset_id, "heat_energy", "injection", points
+        )
+
+    async def submit_gas_intervals(
+        self, customer_id: str, asset_id: str, points: list[dict]
+    ) -> dict:
+        """Upload gas consumed, in the connection's volume unit per interval."""
+        return await self._submit_interval_series(
+            customer_id, asset_id, "gas_volume", "consumption", points
+        )
+
+    async def _submit_interval_series(
+        self,
+        customer_id: str,
+        asset_id: str,
+        series_type: str,
+        direction: str,
+        points: list[dict],
+    ) -> dict:
         path = API_PATH_INTERVAL_DATA.format(customer_id=customer_id, asset_id=asset_id)
         return await self._request(
             "POST",
             path,
             json={
                 "series": [
-                    {
-                        "type": "heat_energy",
-                        "direction": "injection",
-                        "points": points,
-                    }
+                    {"type": series_type, "direction": direction, "points": points}
                 ]
             },
         )

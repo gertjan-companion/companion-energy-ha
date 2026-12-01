@@ -19,6 +19,7 @@ from .const import (
     DATA_ASSET_COORDINATORS,
     DOMAIN,
     SERVICE_SUBMIT_ENERGY_INTERVALS,
+    SERVICE_SUBMIT_GAS_INTERVALS,
     SERVICE_SUBMIT_HEAT_INTERVALS,
     SERVICE_SUBMIT_TELEMETRY,
 )
@@ -46,7 +47,7 @@ _SUBMIT_ENERGY_INTERVALS_SCHEMA = vol.Schema(
     }
 )
 
-_SUBMIT_HEAT_INTERVALS_SCHEMA = vol.Schema(
+_SUBMIT_INTERVALS_SCHEMA = vol.Schema(
     {
         vol.Required("customer_id"): _UUID_FIELD,
         vol.Required("asset_id"): _UUID_FIELD,
@@ -157,6 +158,18 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
         except CompanionEnergyApiError as exc:
             raise HomeAssistantError(f"Heat interval submission failed: {exc}") from exc
 
+    async def handle_submit_gas_intervals(call: ServiceCall) -> None:
+        customer_id: str = call.data["customer_id"]
+        asset_id: str = call.data["asset_id"]
+        api_client = _get_customer_entry_data(customer_id)[DATA_API_CLIENT]
+
+        try:
+            await api_client.submit_gas_intervals(
+                customer_id, asset_id, call.data["points"]
+            )
+        except CompanionEnergyApiError as exc:
+            raise HomeAssistantError(f"Gas interval submission failed: {exc}") from exc
+
     async def handle_submit_telemetry(call: ServiceCall) -> None:
         customer_id: str = call.data["customer_id"]
         asset_id: str = call.data["asset_id"]
@@ -243,7 +256,13 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
         DOMAIN,
         SERVICE_SUBMIT_HEAT_INTERVALS,
         handle_submit_heat_intervals,
-        schema=_SUBMIT_HEAT_INTERVALS_SCHEMA,
+        schema=_SUBMIT_INTERVALS_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SUBMIT_GAS_INTERVALS,
+        handle_submit_gas_intervals,
+        schema=_SUBMIT_INTERVALS_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,
