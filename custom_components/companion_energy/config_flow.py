@@ -37,7 +37,7 @@ from .const import (
     DATA_ASSET_COORDINATORS,
     DOMAIN,
 )
-from .history import CONF_IMPORT_SERIES, DATA_IMPORTER, SERIES_LABELS, series_key
+from .history import CONF_IMPORT_SERIES, DATA_IMPORTER
 from .meter_link import LINK_KINDS, SUPPORTED_GRANULARITIES, api_granularity
 
 if TYPE_CHECKING:
@@ -271,20 +271,10 @@ class CompanionEnergyOptionsFlow(OptionsFlow):
         options: list[SelectOptionDict] = []
         try:
             for asset in importer.assets.values():
-                for series in await importer.async_available_series(asset):
-                    direction = series.get("direction")
-                    label = " ".join(
-                        part
-                        for part in (SERIES_LABELS[series["type"]], direction)
-                        if part
-                    )
-                    options.append(
-                        SelectOptionDict(
-                            value=series_key(asset["uuid"], series["type"], direction),
-                            label=f"{asset['name']}: {label} "
-                            f"({series.get('unit')}, {series.get('granularity')})",
-                        )
-                    )
+                options.extend(
+                    SelectOptionDict(value=option["key"], label=option["label"])
+                    for option in await importer.async_options(asset)
+                )
         except CompanionEnergyApiError:
             return self.async_abort(reason="cannot_connect")
         if not options:

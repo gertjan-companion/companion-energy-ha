@@ -59,11 +59,16 @@ Gas and heat need an API integration on the asset with a granularity of 5, 15 or
 
 ## Companion data in statistics
 
-Under **Configure → Import Companion data into statistics**, choose per asset which of its interval series on the Companion platform to import: energy (per direction), gas volume, gas energy and heat. The list shows what each asset actually has. Each series comes from the source Companion uses for it. Each chosen series becomes a long-term statistic named after the asset, e.g. "Home energy consumption", with id `companion_energy:<asset id>_<type>_<direction>`. Use them in the **Energy dashboard**, or next to a local meter to compare.
+Under **Configure → Import Companion data into statistics**, choose per asset what to import from the Companion platform into Home Assistant's long-term statistics, e.g. to use in the **Energy dashboard** or next to a local meter.
+
+- **Per sensor**, where the analytics API knows the asset: every energy, gas or heat sensor of the asset is listed on its own with its interval, the period it has data for, and which one Companion prefers, e.g. "Home: energy in · 5 min · 2025-08-26 → 2026-12-01 · sensor 18cf9308". So you can pick one source over another. The API key needs `assets:read` and `sensordata:read`.
+- **Per series** otherwise (or when the key lacks those scopes): the asset's series from the Customer API, each from the source Companion prefers.
+
+Each choice becomes one statistic with id `companion_energy:<asset>_<type>_<direction>[_<sensor>]`.
 
 - Every 3 hours the last 7 days are re-imported, so data that reaches Companion late, or is corrected, is picked up.
 - For older history, run the `companion_energy.import_companion_data` action with a `start` (and optionally an `asset_id`). It imports up to now and returns how many hours it wrote.
-- Data is imported per hour. Daily series land on the hour their day starts; series that report per quarter or month are left out.
+- Data is imported per hour: Home Assistant's long-term statistics, and the Energy dashboard, are hourly, and external data cannot be imported at a finer grain.
 
 ## Entities
 

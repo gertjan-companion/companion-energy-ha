@@ -1,10 +1,11 @@
 """Import assets' interval data from the Companion platform as HA statistics.
 
-Everything Companion holds for an asset, from whichever source feeds it, can
-be read back through the Customer API. This puts it in Home Assistant's
-long-term statistics, one external statistic per asset, series and direction
-(e.g. ``companion_energy:<asset>_energy_consumption``), so it can go in the
-Energy dashboard or next to a local meter.
+Each asset's data on the Companion platform can be read back. Where the
+analytics API knows the asset, every sensor is offered on its own, so one
+source can be chosen over another. Otherwise the Customer API's series are
+offered, each from the source Companion prefers for it. A chosen sensor or
+series becomes one external statistic in Home Assistant's long-term
+statistics, so it can go in the Energy dashboard or next to a local meter.
 
 Data reaches Companion with a delay that depends on its source, and can be
 corrected afterwards. Each run therefore re-imports the last few days, which
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 
+    from .analytics import CompanionAnalyticsClient
     from .api_client import CompanionEnergyApiClient
 
 _LOGGER = logging.getLogger(__name__)
@@ -44,6 +46,24 @@ SERIES_LABELS = {
     "gas_energy": "gas energy",
     "heat_energy": "heat",
 }
+# Analytics sensor types that add up per period.
+SENSOR_LABELS = {
+    "ENERGY": "energy",
+    "GAS_VOLUME": "gas volume",
+    "GAS_ENERGY": "gas energy",
+    "HEAT_ENERGY": "heat",
+    "REPORTING_ENERGY": "reporting energy",
+    "REPORTING_GAS_ENERGY": "reporting gas energy",
+}
+GRANULARITY_LABELS = {
+    "1T": "1 min",
+    "5T": "5 min",
+    "15T": "15 min",
+    "30T": "30 min",
+    "1H": "hourly",
+    "1D": "daily",
+}
+
 # Grids that fold into HA's hourly statistics. A daily amount lands on the
 # hour the day starts; series on no fixed grid (quarters, months) are left out.
 GRID_SECONDS = {"1T": 60, "5T": 300, "15T": 900, "30T": 1800, "1H": 3600, "1D": 86400}
@@ -57,7 +77,39 @@ def statistic_id(asset_uuid: str, series_type: str, direction: str | None) -> st
 
 
 def series_key(asset_uuid: str, series_type: str, direction: str | None) -> str:
+    """A Customer API series of the asset: whichever source Companion prefers."""
     return f"{asset_uuid}|{series_type}|{direction or ''}"
+
+
+def sensor_key(asset_uuid: str, sensor_uuid: str) -> str:
+    """One sensor of the asset, read through the analytics API."""
+    return f"{asset_uuid}|sensor|{sensor_uuid}"
+
+
+def sensor_statistic_id(asset_uuid: str, sensor: dict) -> str:
+    return (
+        f"{DOMAIN}:{asset_uuid.replace('-', '').lower()}"
+        f"_{sensor['sensor_type'].lower()}_{(sensor.get('direction') or 'total').lower()}"
+        f"_{sensor['uuid'].replace('-', '').lower()[:8]}"
+    )
+
+
+def _day(stamp: str | None) -> str:
+    return (stamp or "?")[:10]
+
+
+def sensor_label(asset: dict, sensor: dict, preferred: bool) -> str:
+    parts = [
+        f"{asset['name']}: {SENSOR_LABELS[sensor['sensor_type']]} "
+        f"{(sensor.get('direction') or '').lower()}".rstrip(),
+        GRANULARITY_LABELS.get(sensor.get("granularity"), sensor.get("granularity")),
+        f"{_day(sensor.get('datetime_first_data_utc'))} → "
+        f"{_day(sensor.get('datetime_last_data_utc'))}",
+        f"sensor {sensor['uuid'][:8]}",
+    ]
+    if preferred:
+        parts.append("preferred")
+    return " · ".join(str(part) for part in parts if part)
 
 
 def _epoch(stamp: str) -> float:
@@ -87,15 +139,15 @@ def cumulative(hours: dict[float, float], base: float) -> list[dict]:
     return rows
 
 
-def _metadata(asset: dict, series: dict, sid: str) -> dict[str, Any]:
-    unit = series.get("unit")
-    label = SERIES_LABELS[series["type"]]
-    direction = series.get("direction")
+# The API spells some units in ASCII; HA (and its Energy dashboard) wants these.
+_UNITS = {"m3": "m³", "ft3": "ft³"}
+
+
+def _metadata(name: str, unit: str | None, sid: str) -> dict[str, Any]:
+    unit = _UNITS.get(unit, unit)
     metadata: dict[str, Any] = {
         "has_sum": True,
-        "name": " ".join(
-            part for part in (asset.get("name"), label, direction) if part
-        ),
+        "name": name,
         "source": DOMAIN,
         "statistic_id": sid,
         "unit_of_measurement": unit,
@@ -117,31 +169,79 @@ def _metadata(asset: dict, series: dict, sid: str) -> dict[str, Any]:
     return metadata
 
 
+def _series_name(asset: dict, series: dict) -> str:
+    return " ".join(
+        part
+        for part in (
+            asset.get("name"),
+            SERIES_LABELS[series["type"]],
+            series.get("direction"),
+        )
+        if part
+    )
+
+
 class CompanionDataImporter:
-    """Keeps the entry's assets' Companion data in HA statistics."""
+    """Keeps the entry's chosen Companion data in HA statistics."""
 
     def __init__(
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
         api_client: CompanionEnergyApiClient,
+        analytics: CompanionAnalyticsClient,
         assets: dict[str, dict],
         selected: list[str],
     ) -> None:
         self.hass = hass
         self._entry = entry
         self._client = api_client
+        self._analytics = analytics
         self.assets = assets  # asset uuid -> asset, with "customer_id"
-        self.selected = set(selected)  # series_key() strings
+        self.selected = set(selected)  # sensor_key() / series_key() strings
         self._unsub: CALLBACK_TYPE | None = None
 
     def selected_assets(self) -> list[dict]:
-        """Assets with at least one chosen series."""
+        """Assets with at least one chosen sensor or series."""
         chosen = {key.split("|", 1)[0] for key in self.selected}
         return [asset for uuid, asset in self.assets.items() if uuid in chosen]
 
-    async def async_available_series(self, asset: dict) -> list[dict]:
-        """The importable series the asset carries, from its last few days."""
+    async def _async_sensors(self, asset: dict) -> list[dict] | None:
+        """The asset's importable sensors, or None if analytics can't serve it."""
+        try:
+            sensors = await self._analytics.asset_sensors(
+                asset["customer_id"], asset["uuid"]
+            )
+        except CompanionEnergyApiError as exc:
+            # A key without assets:read / sensordata:read, say: use the Customer API.
+            _LOGGER.debug("No analytics sensors for %s: %s", asset["name"], exc)
+            return None
+        if sensors is None:
+            return None
+        return [s for s in sensors if s.get("sensor_type") in SENSOR_LABELS]
+
+    async def async_options(self, asset: dict) -> list[dict]:
+        """What can be imported for the asset: [{"key", "label"}]."""
+        sensors = await self._async_sensors(asset)
+        if sensors is not None:
+            preferred = set()
+            for combo in {(s["sensor_type"], s["direction"]) for s in sensors}:
+                try:
+                    uuid = await self._analytics.preferred_sensor(
+                        asset["customer_id"], asset["uuid"], *combo
+                    )
+                except CompanionEnergyApiError:
+                    uuid = None
+                if uuid:
+                    preferred.add(uuid)
+            return [
+                {
+                    "key": sensor_key(asset["uuid"], s["uuid"]),
+                    "label": sensor_label(asset, s, s["uuid"] in preferred),
+                }
+                for s in sensors
+            ]
+
         now = datetime.now(UTC)
         data = await self._client.get_interval_data(
             asset["customer_id"],
@@ -151,7 +251,14 @@ class CompanionDataImporter:
             types=list(SERIES_LABELS),
         )
         return [
-            series
+            {
+                "key": series_key(
+                    asset["uuid"], series["type"], series.get("direction")
+                ),
+                "label": f"{asset['name']}: "
+                f"{_series_name({}, series)} "
+                f"({series.get('unit')}, {series.get('granularity')})",
+            }
             for series in data.get("series") or []
             if series.get("type") in SERIES_LABELS
             and GRID_SECONDS.get(series.get("granularity") or "") is not None
@@ -186,30 +293,68 @@ class CompanionDataImporter:
                 )
 
     async def async_import_asset(self, asset: dict, start: datetime) -> int:
-        """Import the asset's chosen series from *start* to now. Returns hours written."""
+        """Import the asset's chosen data from *start* to now. Returns hours written."""
         start = start.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
-        data = await self._client.get_interval_data(
-            asset["customer_id"],
-            asset["uuid"],
-            start=start,
-            end=datetime.now(UTC),
-            types=list(SERIES_LABELS),
-        )
+        end = datetime.now(UTC)
+        chosen = {k for k in self.selected if k.split("|", 1)[0] == asset["uuid"]}
         written = 0
-        for series in data.get("series") or []:
-            if series.get("type") not in SERIES_LABELS:
-                continue
-            key = series_key(asset["uuid"], series["type"], series.get("direction"))
-            if key not in self.selected:
-                continue
-            hours = hourly_amounts(series)
-            if not hours:
-                continue
-            sid = statistic_id(asset["uuid"], series["type"], series.get("direction"))
-            base = await self._async_sum_before(sid, min(hours))
-            self._add_statistics(_metadata(asset, series, sid), cumulative(hours, base))
-            written += len(hours)
+
+        sensor_ids = {k.split("|")[2] for k in chosen if k.split("|")[1] == "sensor"}
+        if sensor_ids:
+            sensors = {s["uuid"]: s for s in await self._async_sensors(asset) or []}
+            for sensor_id in sorted(sensor_ids):
+                sensor = sensors.get(sensor_id)
+                if sensor is None:
+                    _LOGGER.warning(
+                        "Sensor %s of %s is no longer available to import",
+                        sensor_id,
+                        asset["name"],
+                    )
+                    continue
+                hours = await self._analytics.sensor_hours(
+                    asset["customer_id"], sensor_id, start, end
+                )
+                sid = sensor_statistic_id(asset["uuid"], sensor)
+                name = sensor_label(asset, sensor, False).split(" · ")
+                written += await self._async_write(
+                    _metadata(
+                        f"{name[0].replace(': ', ' ')} ({name[1]}, {name[-1]})",
+                        sensor.get("unit"),
+                        sid,
+                    ),
+                    hours,
+                )
+
+        if chosen - {sensor_key(asset["uuid"], s) for s in sensor_ids}:
+            data = await self._client.get_interval_data(
+                asset["customer_id"],
+                asset["uuid"],
+                start=start,
+                end=end,
+                types=list(SERIES_LABELS),
+            )
+            for series in data.get("series") or []:
+                if series.get("type") not in SERIES_LABELS:
+                    continue
+                key = series_key(asset["uuid"], series["type"], series.get("direction"))
+                if key not in chosen:
+                    continue
+                hours = hourly_amounts(series)
+                sid = statistic_id(
+                    asset["uuid"], series["type"], series.get("direction")
+                )
+                written += await self._async_write(
+                    _metadata(_series_name(asset, series), series.get("unit"), sid),
+                    hours or {},
+                )
         return written
+
+    async def _async_write(self, metadata: dict, hours: dict[float, float]) -> int:
+        if not hours:
+            return 0
+        base = await self._async_sum_before(metadata["statistic_id"], min(hours))
+        self._add_statistics(metadata, cumulative(hours, base))
+        return len(hours)
 
     async def _async_sum_before(self, sid: str, hour: float) -> float:
         """The statistic's total before *hour*, so a re-import continues it."""

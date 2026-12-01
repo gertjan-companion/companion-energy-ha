@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
+from .analytics import CompanionAnalyticsClient
 from .api_client import CompanionEnergyApiClient
 from .const import (
     CONF_API_KEY,
@@ -75,6 +76,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass,
         entry,
         api_client,
+        CompanionAnalyticsClient(api_key, session),
         {
             asset["uuid"]: {**asset, "customer_id": customer_id}
             for customer_id, coordinator in asset_coordinators.items()

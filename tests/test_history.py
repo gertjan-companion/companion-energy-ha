@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.companion_energy.api_client import CompanionEnergyAuthError
@@ -15,6 +16,7 @@ from custom_components.companion_energy.history import (
     async_register_import_action,
     cumulative,
     hourly_amounts,
+    sensor_key,
     series_key,
     statistic_id,
 )
@@ -74,10 +76,37 @@ def test_cumulative_continues_from_the_previous_total():
     assert [row["sum"] for row in cumulative(hours, 100.0)] == [101.0, 102.5]
 
 
-def _importer(hass, client, selected=(ENERGY_KEY,)):
+SENSORS = [
+    {
+        "uuid": "18cf9308-ef68-49d7-a7b7-8e08774f3d76",
+        "sensor_type": "ENERGY",
+        "direction": "IN",
+        "unit": "kWh",
+        "granularity": "5T",
+        "datetime_first_data_utc": "2025-08-26T17:40:00Z",
+        "datetime_last_data_utc": "2026-12-01T14:25:00Z",
+    },
+    {
+        "uuid": "3a27d41d-6e49-46c7-84b4-e3e37ca4b08d",
+        "sensor_type": "ENERGY",
+        "direction": "IN",
+        "unit": "kWh",
+        "granularity": "15T",
+        "datetime_first_data_utc": "2024-08-24T22:00:00Z",
+        "datetime_last_data_utc": "2026-12-01T13:45:00Z",
+    },
+    {"uuid": "p0", "sensor_type": "POWER", "direction": "IN", "unit": "kW"},
+]
+API_SENSOR_KEY = sensor_key(ASSET["uuid"], SENSORS[0]["uuid"])
+
+
+def _importer(hass, client, selected=(ENERGY_KEY,), analytics=None):
     entry = MagicMock(entry_id="e")
+    if analytics is None:
+        analytics = AsyncMock()
+        analytics.asset_sensors.return_value = None
     importer = CompanionDataImporter(
-        hass, entry, client, {ASSET["uuid"]: ASSET}, list(selected)
+        hass, entry, client, analytics, {ASSET["uuid"]: ASSET}, list(selected)
     )
     return importer, entry
 
@@ -160,10 +189,13 @@ async def test_import_action_imports_and_reports(tmp_path):
 async def test_options_offer_each_assets_series(tmp_path):
     hass = HomeAssistant(str(tmp_path))
     importer = MagicMock(assets={ASSET["uuid"]: ASSET})
-    importer.async_available_series = AsyncMock(
+    importer.async_options = AsyncMock(
         return_value=[
-            {**ENERGY, "points": []},
-            {**ENERGY, "direction": "injection", "points": []},
+            {"key": ENERGY_KEY, "label": "Home: energy consumption (kWh, 15T)"},
+            {
+                "key": series_key(ASSET["uuid"], "energy", "injection"),
+                "label": "Home: energy injection (kWh, 15T)",
+            },
         ]
     )
     hass.data["companion_energy"] = {"e": {DATA_IMPORTER: importer}}
@@ -195,9 +227,7 @@ async def test_options_need_the_series_to_be_readable(tmp_path):
 
     hass = HomeAssistant(str(tmp_path))
     importer = MagicMock(assets={ASSET["uuid"]: ASSET})
-    importer.async_available_series = AsyncMock(
-        side_effect=CompanionEnergyApiError("x")
-    )
+    importer.async_options = AsyncMock(side_effect=CompanionEnergyApiError("x"))
     hass.data["companion_energy"] = {"e": {DATA_IMPORTER: importer}}
     flow = CompanionEnergyOptionsFlow(MagicMock(entry_id="e", options={}))
     flow.hass = hass
@@ -205,7 +235,7 @@ async def test_options_need_the_series_to_be_readable(tmp_path):
     assert result == {**result, "type": "abort", "reason": "cannot_connect"}
 
 
-async def test_available_series_are_the_importable_ones(tmp_path):
+async def test_without_analytics_the_customer_api_series_are_offered(tmp_path):
     client = AsyncMock()
     client.get_interval_data.return_value = {
         "series": [
@@ -215,4 +245,91 @@ async def test_available_series_are_the_importable_ones(tmp_path):
         ]
     }
     importer, _ = _importer(HomeAssistant(str(tmp_path)), client)
-    assert await importer.async_available_series(ASSET) == [ENERGY]
+    assert await importer.async_options(ASSET) == [
+        {"key": ENERGY_KEY, "label": "Home: energy consumption (kWh, 15T)"}
+    ]
+
+
+async def test_analytics_sensors_are_offered_one_by_one(tmp_path):
+    analytics = AsyncMock()
+    analytics.asset_sensors.return_value = SENSORS
+    analytics.preferred_sensor.return_value = SENSORS[1]["uuid"]
+    client = AsyncMock()
+    importer, _ = _importer(HomeAssistant(str(tmp_path)), client, analytics=analytics)
+
+    options = await importer.async_options(ASSET)
+
+    assert options == [
+        {
+            "key": API_SENSOR_KEY,
+            "label": "Home: energy in · 5 min · 2025-08-26 → 2026-12-01"
+            " · sensor 18cf9308",
+        },
+        {
+            "key": sensor_key(ASSET["uuid"], SENSORS[1]["uuid"]),
+            "label": "Home: energy in · 15 min · 2024-08-24 → 2026-12-01"
+            " · sensor 3a27d41d · preferred",
+        },
+    ]
+    analytics.preferred_sensor.assert_awaited_once_with(
+        "cust-1", ASSET["uuid"], "ENERGY", "IN"
+    )
+    client.get_interval_data.assert_not_awaited()
+
+
+async def test_analytics_errors_fall_back_to_the_customer_api(tmp_path):
+    from custom_components.companion_energy.analytics import CompanionAnalyticsError
+
+    analytics = AsyncMock()
+    analytics.asset_sensors.side_effect = CompanionAnalyticsError("FORBIDDEN")
+    client = AsyncMock()
+    client.get_interval_data.return_value = {"series": [ENERGY]}
+    importer, _ = _importer(HomeAssistant(str(tmp_path)), client, analytics=analytics)
+    assert [o["key"] for o in await importer.async_options(ASSET)] == [ENERGY_KEY]
+
+
+async def test_chosen_sensor_is_imported_from_analytics(tmp_path):
+    analytics = AsyncMock()
+    analytics.asset_sensors.return_value = SENSORS
+    hour = datetime(2026, 12, 1, 12, tzinfo=UTC).timestamp()
+    analytics.sensor_hours.return_value = {hour: 0.04, hour + 3600: 0.06}
+    client = AsyncMock()
+    importer, _ = _importer(
+        HomeAssistant(str(tmp_path)),
+        client,
+        selected=(API_SENSOR_KEY,),
+        analytics=analytics,
+    )
+    added = []
+    with (
+        patch.object(importer, "_async_sum_before", AsyncMock(return_value=10.0)),
+        patch.object(
+            importer, "_add_statistics", lambda m, rows: added.append((m, rows))
+        ),
+    ):
+        hours = await importer.async_import_asset(
+            ASSET, datetime(2026, 12, 1, 12, tzinfo=UTC)
+        )
+
+    assert hours == 2
+    client.get_interval_data.assert_not_awaited()
+    customer, sensor_id, start, _ = analytics.sensor_hours.await_args.args
+    assert (customer, sensor_id, start) == (
+        "cust-1",
+        SENSORS[0]["uuid"],
+        datetime(2026, 12, 1, 12, tzinfo=UTC),
+    )
+    [(metadata, rows)] = added
+    assert metadata["statistic_id"] == (
+        "companion_energy:68a8f1e8f37a46eba9100dde4392866b_energy_in_18cf9308"
+    )
+    assert metadata["name"] == "Home energy in (5 min, sensor 18cf9308)"
+    assert metadata["unit_of_measurement"] == "kWh"
+    assert [row["sum"] for row in rows] == pytest.approx([10.04, 10.1])
+
+
+def test_ascii_units_become_ha_units():
+    from custom_components.companion_energy.history import _metadata
+
+    metadata = _metadata("Home gas volume consumption", "m3", "companion_energy:x")
+    assert metadata["unit_of_measurement"] == "m³"
