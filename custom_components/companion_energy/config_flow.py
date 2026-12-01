@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from typing import Any
+import uuid
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 import aiohttp
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -25,7 +29,18 @@ from .api_client import (
     CompanionEnergyApiError,
     CompanionEnergyAuthError,
 )
-from .const import CONF_API_KEY, CONF_BASE_URL, CONF_CUSTOMERS, DOMAIN
+from .const import (
+    CONF_API_KEY,
+    CONF_BASE_URL,
+    CONF_CUSTOMERS,
+    CONF_LINKS,
+    DATA_ASSET_COORDINATORS,
+    DOMAIN,
+)
+from .meter_link import LINK_KINDS, SUPPORTED_GRANULARITIES, api_granularity
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
 
 # Two key systems are live: the legacy DB keys (`sk-comp-...`) and the
 # WorkOS-issued ones every new customer key now gets (`sk_live_...`). The API
@@ -61,6 +76,11 @@ class CompanionEnergyConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle the UI-driven setup flow."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return CompanionEnergyOptionsFlow(config_entry)
 
     def __init__(self) -> None:
         self._base_url: str = ""
@@ -164,4 +184,145 @@ class CompanionEnergyConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_API_KEY: self._api_key,
                 CONF_CUSTOMERS: selected_customers,
             },
+        )
+
+
+class CompanionEnergyOptionsFlow(OptionsFlow):
+    """Link meter sensors to assets, or unlink them."""
+
+    def __init__(self, entry: ConfigEntry) -> None:
+        self._entry = entry
+
+    @property
+    def _links(self) -> list[dict]:
+        return list(self._entry.options.get(CONF_LINKS, []))
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        menu = ["add_link"]
+        if self._links:
+            menu.append("remove_link")
+        return self.async_show_menu(step_id="init", menu_options=menu)
+
+    def _assets(self) -> dict[str, dict]:
+        """Assets of the entry's customers, keyed by asset uuid."""
+        entry_data = self.hass.data.get(DOMAIN, {}).get(self._entry.entry_id, {})
+        assets: dict[str, dict] = {}
+        for customer_id, coordinator in entry_data.get(
+            DATA_ASSET_COORDINATORS, {}
+        ).items():
+            for asset in (coordinator.data or {}).get("assets", []):
+                assets[asset["uuid"]] = {**asset, "customer_id": customer_id}
+        return assets
+
+    async def async_step_add_link(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        assets = self._assets()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            asset = assets.get(user_input["asset_id"])
+            kind = LINK_KINDS[user_input["kind"]]
+            state = self.hass.states.get(user_input["entity_id"])
+            if asset is None:
+                errors["asset_id"] = "unknown_asset"
+            elif state is None:
+                errors["entity_id"] = "entity_not_found"
+            elif state.attributes.get("state_class") not in (
+                "total",
+                "total_increasing",
+            ):
+                errors["entity_id"] = "not_a_total"
+            elif (
+                state.attributes.get("unit_of_measurement")
+                not in kind.converter.VALID_UNITS
+            ):
+                errors["entity_id"] = f"unit_not_{kind.unit_class}"
+            elif (
+                kind.is_interval
+                and api_granularity(asset) not in SUPPORTED_GRANULARITIES
+            ):
+                errors["asset_id"] = "granularity_unsupported"
+            else:
+                link = {
+                    "id": uuid.uuid4().hex,
+                    "customer_id": asset["customer_id"],
+                    "asset_id": asset["uuid"],
+                    "entity_id": user_input["entity_id"],
+                    "kind": user_input["kind"],
+                }
+                return self.async_create_entry(
+                    data={**self._entry.options, CONF_LINKS: [*self._links, link]}
+                )
+
+        schema = vol.Schema(
+            {
+                vol.Required("asset_id"): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[
+                            SelectOptionDict(
+                                value=uuid_,
+                                label=f"{a['name']} ({a.get('asset_type', '?')})",
+                            )
+                            for uuid_, a in assets.items()
+                        ],
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Required("kind"): SelectSelector(
+                    SelectSelectorConfig(
+                        options=list(LINK_KINDS),
+                        translation_key="link_kind",
+                        mode=SelectSelectorMode.LIST,
+                    )
+                ),
+                vol.Required("entity_id"): EntitySelector(
+                    EntitySelectorConfig(domain="sensor")
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="add_link",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input or {}),
+            errors=errors,
+        )
+
+    async def async_step_remove_link(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        links = self._links
+        if user_input is not None:
+            remove = set(user_input.get("links", []))
+            return self.async_create_entry(
+                data={
+                    **self._entry.options,
+                    CONF_LINKS: [link for link in links if link["id"] not in remove],
+                }
+            )
+
+        assets = self._assets()
+        options = [
+            SelectOptionDict(
+                value=link["id"],
+                label=f"{link['entity_id']} → "
+                f"{assets.get(link['asset_id'], {}).get('name', link['asset_id'])}"
+                f" ({link['kind']})",
+            )
+            for link in links
+        ]
+        return self.async_show_form(
+            step_id="remove_link",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("links"): SelectSelector(
+                        SelectSelectorConfig(
+                            options=options,
+                            multiple=True,
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
         )

@@ -3,7 +3,7 @@
   "name": "Companion Energy",
   "codeowners": ["@gertjan-companion"],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": ["recorder"],
   "documentation": "https://github.com/gertjan-companion/companion-energy-ha",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/gertjan-companion/companion-energy-ha/issues",

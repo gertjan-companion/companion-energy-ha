@@ -6,6 +6,7 @@ DOMAIN = "companion_energy"
 CONF_BASE_URL = "base_url"
 CONF_API_KEY = "api_key"
 CONF_CUSTOMERS = "customers"
+CONF_LINKS = "links"
 
 # Update intervals (seconds)
 SCAN_INTERVAL_ASSETS = 30
@@ -65,3 +66,4 @@ SERVICE_SUBMIT_GAS_INTERVALS = "submit_gas_intervals"
 # hass.data keys
 DATA_API_CLIENT = "api_client"
 DATA_ASSET_COORDINATORS = "asset_coordinators"
+DATA_METER_LINKS = "meter_links"

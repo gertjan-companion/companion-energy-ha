@@ -131,7 +131,7 @@ class CompanionEnergyApiClient:
         self, customer_id: str, asset_id: str, points: list[dict]
     ) -> dict:
         """Upload heat produced, as thermal kWh per interval."""
-        return await self._submit_interval_series(
+        return await self.submit_interval_series(
             customer_id, asset_id, "heat_energy", "injection", points
         )
 
@@ -139,11 +139,11 @@ class CompanionEnergyApiClient:
         self, customer_id: str, asset_id: str, points: list[dict]
     ) -> dict:
         """Upload gas consumed, in the connection's volume unit per interval."""
-        return await self._submit_interval_series(
+        return await self.submit_interval_series(
             customer_id, asset_id, "gas_volume", "consumption", points
         )
 
-    async def _submit_interval_series(
+    async def submit_interval_series(
         self,
         customer_id: str,
         asset_id: str,
