@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import (
@@ -43,10 +44,16 @@ async def async_setup_entry(
 
     # Asset sensors — one coordinator per customer
     for coordinator in entry_data[DATA_ASSET_COORDINATORS].values():
-        for asset in coordinator.data.get("assets", []):
+        assets = coordinator.data.get("assets", [])
+        names = Counter(asset.get("name", asset["uuid"]) for asset in assets)
+        for asset in assets:
             uuid = asset["uuid"]
             name = asset.get("name", uuid)
             asset_type = asset.get("asset_type", "unknown")
+            # A site's grid and gas connection often share its name: tell them
+            # apart, or their entity ids differ only by a _2 suffix.
+            if names[name] > 1:
+                name = f"{name} ({asset_type})"
 
             entities.append(AssetPowerSensor(coordinator, uuid, name, asset_type))
             entities.append(
