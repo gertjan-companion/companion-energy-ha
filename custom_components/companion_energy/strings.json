@@ -78,6 +78,9 @@
       "unit_not_energy": "This kind needs an energy sensor (Wh, kWh, MWh, ...).",
       "unit_not_volume": "Gas needs a volume sensor (m³, ft³, ...).",
       "granularity_unsupported": "Add an API integration to this asset in Companion Energy, with a granularity of 5, 15 or 30 minutes or 1 hour."
+    },
+    "abort": {
+      "assets_not_loaded": "Companion Energy is still loading its assets, for example right after a link was saved. Try again in a moment."
     }
   },
   "selector": {

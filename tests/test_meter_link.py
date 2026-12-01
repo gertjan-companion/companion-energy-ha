@@ -154,12 +154,38 @@ async def test_counter_refused_reading_is_not_sent_again(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-async def test_new_interval_link_starts_at_the_current_interval(tmp_path):
+async def test_new_interval_link_sends_the_interval_it_was_added_in(tmp_path):
+    # Added at 09:57, first run at 10:00:30: 09:55-10:00 goes out, not only
+    # what follows.
     client = AsyncMock()
     link, state, _ = _link(HomeAssistant(str(tmp_path)), client, "gas", "sensor.gas")
-    await link.async_send_intervals(datetime.fromtimestamp(T0 + 130, UTC))
+    with patch.object(
+        link,
+        "_async_statistics",
+        AsyncMock(return_value=rows(1, 1.4, start=T0 - 600)),
+    ) as stats:
+        await link.async_send_intervals(datetime.fromtimestamp(T0 + 30, UTC))
+
+    stats.assert_awaited_once_with(T0 - 600)
+    points = client.submit_interval_series.await_args.args[4]
+    assert points == [{"timestamp_utc": "2026-12-01T09:55:00Z", "value": 0.4}]
     assert state["last_sent"] == T0
-    client.submit_interval_series.assert_not_awaited()
+
+
+async def test_new_interval_link_keeps_its_start_when_the_upload_fails(tmp_path):
+    client = AsyncMock()
+    client.submit_interval_series.side_effect = CompanionEnergyApiError("503")
+    link, state, _ = _link(HomeAssistant(str(tmp_path)), client, "gas", "sensor.gas")
+    with (
+        patch.object(
+            link,
+            "_async_statistics",
+            AsyncMock(return_value=rows(1, 1.4, start=T0 - 600)),
+        ),
+        pytest.raises(CompanionEnergyApiError),
+    ):
+        await link.async_send_intervals(datetime.fromtimestamp(T0 + 30, UTC))
+    assert state["last_sent"] == T0 - 300
 
 
 async def test_interval_link_sends_everything_since_the_last_interval(tmp_path):
@@ -388,6 +414,17 @@ async def test_options_add_link_rejects(tmp_path, asset, kind, attributes, error
     )
     assert result["type"] == "form"
     assert result["errors"] == error
+
+
+async def test_options_add_link_waits_for_the_assets(tmp_path):
+    hass = HomeAssistant(str(tmp_path))
+    flow = _options_flow(hass)
+    hass.data["companion_energy"] = {}  # reloading after the previous link
+
+    result = await flow.async_step_add_link()
+
+    assert result["type"] == "abort"
+    assert result["reason"] == "assets_not_loaded"
 
 
 async def test_options_remove_link(tmp_path):
