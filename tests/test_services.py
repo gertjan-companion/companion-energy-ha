@@ -193,3 +193,47 @@ async def test_submit_intervals_rejects_invalid_values(tmp_path, service, points
             {"customer_id": CUSTOMER, "asset_id": BOILER, "points": points},
             blocking=True,
         )
+
+
+async def test_submit_energy_intervals_uses_the_customers_entry(tmp_path):
+    received = []
+
+    async def receive(request):
+        received.append(request.headers["Authorization"])
+        return web.json_response({"consumption_points": 1}, status=201)
+
+    app = web.Application()
+    app.router.add_post(
+        f"/v2/customer/{CUSTOMER}/assets/{BOILER}/energy-intervals", receive
+    )
+    hass = HomeAssistant(str(tmp_path))
+    async with TestServer(app) as server, aiohttp.ClientSession() as session:
+        hass.data["companion_energy"] = {
+            "first_entry": {
+                "asset_coordinators": {},
+                "api_client": CompanionEnergyApiClient(
+                    str(server.make_url("/v2")), "other-key", session
+                ),
+            },
+            "customer_entry": {
+                "asset_coordinators": {CUSTOMER: object()},
+                "api_client": CompanionEnergyApiClient(
+                    str(server.make_url("/v2")), "customer-key", session
+                ),
+            },
+        }
+        async_register_services(hass, SimpleNamespace(entry_id="first_entry"))
+        await hass.services.async_call(
+            "companion_energy",
+            "submit_energy_intervals",
+            {
+                "customer_id": CUSTOMER,
+                "asset_id": BOILER,
+                "consumption": [
+                    {"timestamp_utc": "2026-11-30T10:00:00Z", "energy_kwh": 0.4}
+                ],
+            },
+            blocking=True,
+        )
+
+    assert received == ["Bearer customer-key"]

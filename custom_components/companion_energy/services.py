@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant, ServiceCall
 
-from .api_client import CompanionEnergyApiClient, CompanionEnergyApiError
+from .api_client import CompanionEnergyApiError
 from .const import (
     DATA_API_CLIENT,
     DATA_ASSET_COORDINATORS,
@@ -97,12 +97,6 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if hass.services.has_service(DOMAIN, SERVICE_SUBMIT_TELEMETRY):
         return
 
-    def _get_api_client(entry_id: str) -> CompanionEnergyApiClient:
-        entry_data = hass.data.get(DOMAIN, {}).get(entry_id)
-        if not entry_data:
-            raise HomeAssistantError("Companion Energy integration is not loaded.")
-        return entry_data[DATA_API_CLIENT]
-
     def _get_customer_entry_data(customer_id: str) -> dict:
         for entry_data in hass.data.get(DOMAIN, {}).values():
             if customer_id in entry_data[DATA_ASSET_COORDINATORS]:
@@ -120,7 +114,7 @@ def async_register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 "At least one of consumption or injection must be provided."
             )
 
-        api_client = _get_api_client(entry.entry_id)
+        api_client = _get_customer_entry_data(customer_id)[DATA_API_CLIENT]
 
         try:
             result = await api_client.submit_energy_intervals(

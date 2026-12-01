@@ -124,3 +124,28 @@ def test_soc_sensor_falls_back_to_cached_value():
     sensor._asset_type = "battery"
     sensor._soc = 55.0  # previously restored
     assert sensor.native_value == pytest.approx(55.0)
+
+
+async def test_assets_sharing_a_name_get_their_type_in_the_device_name():
+    from custom_components.companion_energy.sensor import async_setup_entry
+
+    coordinator = _make_asset_coordinator()
+    coordinator.data["assets"] = [
+        {"uuid": "a", "name": "Home", "asset_type": "grid connection"},
+        {"uuid": "b", "name": "Home", "asset_type": "gas connection"},
+        {"uuid": "c", "name": "Garage", "asset_type": "ev charger"},
+    ]
+    hass = MagicMock()
+    hass.data = {
+        "companion_energy": {"entry": {"asset_coordinators": {"c": coordinator}}}
+    }
+    added = []
+    await async_setup_entry(
+        hass, MagicMock(entry_id="entry"), lambda e, **_: added.extend(e)
+    )
+
+    assert {s._asset_uuid: s._asset_name for s in added} == {
+        "a": "Home (grid connection)",
+        "b": "Home (gas connection)",
+        "c": "Garage",
+    }
