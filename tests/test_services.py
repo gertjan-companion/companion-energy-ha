@@ -17,7 +17,14 @@ CUSTOMER = "789e4567-e89b-12d3-a456-426614174000"
 BOILER = "456e4567-e89b-12d3-a456-426614174000"
 
 
-async def test_submit_heat_intervals_posts_thermal_output(tmp_path):
+@pytest.mark.parametrize(
+    ("service", "series_type", "direction"),
+    [
+        ("submit_heat_intervals", "heat_energy", "injection"),
+        ("submit_gas_intervals", "gas_volume", "consumption"),
+    ],
+)
+async def test_submit_intervals_posts_series(tmp_path, service, series_type, direction):
     received = []
 
     async def receive(request):
@@ -46,7 +53,7 @@ async def test_submit_heat_intervals_posts_thermal_output(tmp_path):
         ]
         await hass.services.async_call(
             "companion_energy",
-            "submit_heat_intervals",
+            service,
             {"customer_id": CUSTOMER, "asset_id": BOILER, "points": points},
             blocking=True,
         )
@@ -56,7 +63,7 @@ async def test_submit_heat_intervals_posts_thermal_output(tmp_path):
             "Bearer boiler-key",
             {
                 "series": [
-                    {"type": "heat_energy", "direction": "injection", "points": points}
+                    {"type": series_type, "direction": direction, "points": points}
                 ]
             },
         )
@@ -172,16 +179,17 @@ async def test_submit_telemetry_rejects_invalid_temperature(tmp_path, value):
         )
 
 
+@pytest.mark.parametrize("service", ["submit_heat_intervals", "submit_gas_intervals"])
 @pytest.mark.parametrize(
     "points", [[], [{"timestamp_utc": "2026-11-30T10:00:00Z", "value": -1}]]
 )
-async def test_submit_heat_intervals_rejects_invalid_values(tmp_path, points):
+async def test_submit_intervals_rejects_invalid_values(tmp_path, service, points):
     hass = HomeAssistant(str(tmp_path))
     async_register_services(hass, SimpleNamespace(entry_id="boiler_entry"))
     with pytest.raises(vol.Invalid):
         await hass.services.async_call(
             "companion_energy",
-            "submit_heat_intervals",
+            service,
             {"customer_id": CUSTOMER, "asset_id": BOILER, "points": points},
             blocking=True,
         )

@@ -8,6 +8,7 @@ A [Home Assistant](https://www.home-assistant.io/) custom integration for the [C
 
 - **Asset sensors** — power (kW), steering state, and state of charge (batteries) for every configured asset
 - **Telemetry service** — push power, energy counters, or SOC readings back to Companion Energy from automations
+- **Interval services** — upload energy, heat, or gas volume per interval
 - **Steering automations** — apply CE setpoints to your hardware (see the [Huawei Solar setup guide](docs/huawei-solar-setup.md))
 
 ## Prerequisites
@@ -95,8 +96,21 @@ data:
   outlet_temperature_celsius: "{{ states('sensor.hot_water_temperature') | float }}"
 ```
 
+### `companion_energy.submit_gas_intervals`
+
+Upload gas consumed per interval for a gas connection asset.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `customer_id` | string | ✓ | Customer UUID |
+| `asset_id` | string | ✓ | Gas connection asset UUID |
+| `points` | list | ✓ | `{timestamp_utc, value}` per interval: UTC interval start and m³ used in it (≥ 0) |
+
+Companion converts m³ to kWh with the connection's calorific value. See the [P1 meter guide](docs/p1-meter-setup.md) for a complete automation.
+
 ## Hardware integration guides
 
+- [P1 meter (electricity and gas)](docs/p1-meter-setup.md) — upload grid import and 5-minute gas use from a smart meter
 - [Huawei Solar (EMMA + LUNA2000 + SUN2000)](docs/huawei-solar-setup.md) — telemetry push and steering automations
 - [Electric boilers](docs/e-boiler-setup.md) — report electricity use and measured heat output, and read steering targets
 
