@@ -105,8 +105,27 @@ def api_granularity(asset: dict) -> str | None:
     return None
 
 
+def period_amounts(rows: list[dict], period: int) -> dict[float, float]:
+    """Amount used per period, keyed by period start; none right after a gap."""
+    return {
+        row["start"]: row["sum"] - previous["sum"]
+        for previous, row in pairwise(rows)
+        if row["start"] - previous["start"] == period
+    }
+
+
+def point(start: float, value: float) -> dict:
+    """An interval-data point: UTC start of the interval and its amount."""
+    return {
+        "timestamp_utc": datetime.fromtimestamp(start, UTC).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
+        "value": round(value, 6),
+    }
+
+
 def interval_points(
-    rows: list[dict], step: int, since: float
+    rows: list[dict], step: int, since: float, period: int = STATISTICS_PERIOD
 ) -> tuple[list[dict], float]:
     """Turn 5-minute statistics into points of *step* seconds from *since*.
 
@@ -121,30 +140,20 @@ def interval_points(
     period will never come; until then it waits. Returns the points and the
     end of the last interval that is settled either way.
     """
-    used: dict[float, float] = {}
-    for previous, row in pairwise(rows):
-        if row["start"] - previous["start"] == STATISTICS_PERIOD:
-            used[row["start"]] = row["sum"] - previous["sum"]
+    used = period_amounts(rows, period)
     if not rows:
         return [], since
     newest = rows[-1]["start"]
-    per_interval = step // STATISTICS_PERIOD
+    per_interval = step // period
 
     points: list[dict] = []
     settled = since
     start = since
-    while start + step - STATISTICS_PERIOD <= newest:
-        periods = [start + i * STATISTICS_PERIOD for i in range(per_interval)]
+    while start + step - period <= newest:
+        periods = [start + i * period for i in range(per_interval)]
         if all(p in used for p in periods):
             value = max(sum(used[p] for p in periods), 0.0)
-            points.append(
-                {
-                    "timestamp_utc": datetime.fromtimestamp(start, UTC).strftime(
-                        "%Y-%m-%dT%H:%M:%SZ"
-                    ),
-                    "value": round(value, 6),
-                }
-            )
+            points.append(point(start, value))
         settled = start + step
         start += step
     return points, settled
@@ -236,27 +245,35 @@ class MeterLink:
             self._mark_sent(settled)
 
     async def _async_statistics(self, start: float) -> list[dict]:
-        from homeassistant.components.recorder import get_instance
-        from homeassistant.components.recorder.statistics import (
-            statistics_during_period,
+        return await async_statistics(
+            self.hass, self.link["entity_id"], self.kind, start, "5minute"
         )
 
-        entity_id = self.link["entity_id"]
-        result = await get_instance(self.hass).async_add_executor_job(
-            statistics_during_period,
-            self.hass,
-            datetime.fromtimestamp(start, UTC),
-            None,
-            {entity_id},
-            "5minute",
-            {self.kind.unit_class: self.kind.unit},
-            {"sum"},
-        )
-        return [
-            {"start": row["start"], "sum": row["sum"]}
-            for row in result.get(entity_id, [])
-            if row.get("sum") is not None
-        ]
+
+async def async_statistics(
+    hass: HomeAssistant, entity_id: str, kind: LinkKind, start: float, period: str
+) -> list[dict]:
+    """The recorder's *period* statistics of *entity_id* from *start*, in kind's unit."""
+    from homeassistant.components.recorder import get_instance
+    from homeassistant.components.recorder.statistics import (
+        statistics_during_period,
+    )
+
+    result = await get_instance(hass).async_add_executor_job(
+        statistics_during_period,
+        hass,
+        datetime.fromtimestamp(start, UTC),
+        None,
+        {entity_id},
+        period,
+        {kind.unit_class: kind.unit},
+        {"sum"},
+    )
+    return [
+        {"start": row["start"], "sum": row["sum"]}
+        for row in result.get(entity_id, [])
+        if row.get("sum") is not None
+    ]
 
 
 class MeterLinkManager:

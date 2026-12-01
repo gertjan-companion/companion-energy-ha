@@ -178,3 +178,53 @@ submit_telemetry:
           min: -273.15
           step: any
           unit_of_measurement: "°C"
+
+backfill_statistics:
+  name: Backfill from statistics
+  description: >
+    Upload a meter's history to an asset from Home Assistant's statistics, as
+    gas volume or heat per interval of the asset's API integration. Uses the
+    5-minute statistics where Home Assistant still has them (about 10 days) and
+    spreads hourly statistics evenly before that. Safe to run again: re-sent
+    intervals are overwritten.
+  fields:
+    customer_id:
+      name: Customer ID
+      description: UUID of the customer that owns the asset.
+      required: true
+      selector:
+        text:
+    asset_id:
+      name: Asset ID
+      description: UUID of the asset. It needs an API integration with a granularity of 5, 15 or 30 minutes or 1 hour.
+      required: true
+      selector:
+        text:
+    entity_id:
+      name: Meter sensor
+      description: The sensor whose statistics to upload. It must total up (state class total or total_increasing).
+      required: true
+      selector:
+        entity:
+          domain: sensor
+    kind:
+      name: Kind
+      description: What the meter measures.
+      required: true
+      selector:
+        select:
+          options:
+            - gas
+            - heat
+    start:
+      name: Start
+      description: First interval to upload.
+      required: true
+      selector:
+        datetime:
+    end:
+      name: End
+      description: Upload up to this moment. Defaults to now.
+      required: false
+      selector:
+        datetime:

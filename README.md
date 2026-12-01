@@ -121,6 +121,10 @@ Upload gas consumed per interval for a gas connection asset.
 
 Companion converts m³ to kWh with the connection's calorific value. See the [P1 meter guide](docs/p1-meter-setup.md) for a complete automation.
 
+### `companion_energy.backfill_statistics`
+
+Upload a meter's history (gas or heat) from Home Assistant's statistics to an asset, per interval of its API integration. Fields: `customer_id`, `asset_id`, `entity_id`, `kind` (`gas` or `heat`), `start`, optional `end` (default now). Returns `{points, first, last}`. Safe to run again. See the [P1 meter guide](docs/p1-meter-setup.md#history).
+
 ## Hardware integration guides
 
 - [P1 meter (electricity and gas)](docs/p1-meter-setup.md) — upload grid import and 5-minute gas use from a smart meter
