@@ -15,11 +15,14 @@ from .const import (
     CONF_API_KEY,
     CONF_BASE_URL,
     CONF_CUSTOMERS,
+    CONF_LINKS,
     DATA_API_CLIENT,
     DATA_ASSET_COORDINATORS,
+    DATA_METER_LINKS,
     DOMAIN,
 )
 from .coordinator import CompanionEnergyAssetCoordinator
+from .meter_link import MeterLinkManager
 
 PLATFORMS = ["sensor"]
 
@@ -47,9 +50,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await coordinator.async_config_entry_first_refresh()
         asset_coordinators[customer["id"]] = coordinator
 
+    meter_links = MeterLinkManager(
+        hass,
+        entry,
+        api_client,
+        {
+            asset["uuid"]: asset
+            for coordinator in asset_coordinators.values()
+            for asset in coordinator.data.get("assets", [])
+        },
+    )
+    await meter_links.async_start(entry.options.get(CONF_LINKS, []))
+    entry.async_on_unload(meter_links.async_stop)
+    # Linking or unlinking a meter changes the options: start over with them.
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+
     hass.data[DOMAIN][entry.entry_id] = {
         DATA_API_CLIENT: api_client,
         DATA_ASSET_COORDINATORS: asset_coordinators,
+        DATA_METER_LINKS: meter_links,
     }
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -60,6 +79,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     svc.async_register_services(hass, entry)
 
     return True
+
+
+async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

@@ -9,6 +9,27 @@ In Companion Energy, add an **API** integration to:
 
 Select the customer in Home Assistant.
 
+## Link the meters (no automations)
+
+Go to **Settings → Devices & Services → Companion Energy → Configure → Link a meter to an asset**, once per meter:
+
+| Asset | What the meter measures | Meter sensor (example) |
+|---|---|---|
+| Grid connection | Electricity import | `sensor.p1_meter_energy_import` |
+| Grid connection | Electricity export | `sensor.p1_meter_energy_export` |
+| Gas connection | Gas | `sensor.gas_meter_gas` |
+
+Home Assistant then uploads by itself:
+
+- **Electricity:** the cumulative counter in kWh, once per interval of the asset's API integration (5 minutes if it has none), when it changed.
+- **Gas:** the m³ used in each interval of the gas connection's API integration (5, 15 or 30 minutes or 1 hour), computed from Home Assistant's 5-minute statistics. After a restart or an outage it sends the intervals it missed, as far back as those statistics go (about 10 days by default).
+
+The sensor's unit is converted (Wh → kWh, ft³ → m³). A negative amount after a meter correction is sent as 0. An interval during which Home Assistant was down is skipped rather than lumped into the next one.
+
+A new link starts at the current interval. To upload older history, see [History](#history).
+
+The automations below do the same by hand. Use them if you need something the links do not do.
+
 ## Electricity
 
 Send the cumulative import counter (kWh) whenever it changes. Companion derives the intervals from it. Readings must arrive in order: a timestamp older than the last one sent is rejected.

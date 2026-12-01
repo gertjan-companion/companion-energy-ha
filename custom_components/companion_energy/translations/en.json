@@ -33,5 +33,53 @@
       "already_configured": "This API key is already configured.",
       "no_customers": "No customers found for this API key."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Companion Energy",
+        "menu_options": {
+          "add_link": "Link a meter to an asset",
+          "remove_link": "Unlink meters"
+        }
+      },
+      "add_link": {
+        "title": "Link a meter to an asset",
+        "description": "Home Assistant uploads this sensor's readings to the asset by itself, with no automation. Pick a sensor that totals up, like a P1 meter's import or gas reading.",
+        "data": {
+          "asset_id": "Asset",
+          "kind": "What the meter measures",
+          "entity_id": "Meter sensor"
+        },
+        "data_description": {
+          "asset_id": "Gas and heat need an API integration on the asset, with a granularity of 5, 15 or 30 minutes or 1 hour.",
+          "entity_id": "A sensor with state class total or total_increasing. Its unit is converted to kWh or m³."
+        }
+      },
+      "remove_link": {
+        "title": "Unlink meters",
+        "data": {
+          "links": "Links to remove"
+        }
+      }
+    },
+    "error": {
+      "unknown_asset": "That asset is no longer available. Reload the integration.",
+      "entity_not_found": "That sensor does not exist.",
+      "not_a_total": "Pick a sensor with state class total or total_increasing (a meter reading, not a power or rate).",
+      "unit_not_energy": "This kind needs an energy sensor (Wh, kWh, MWh, ...).",
+      "unit_not_volume": "Gas needs a volume sensor (m³, ft³, ...).",
+      "granularity_unsupported": "Add an API integration to this asset in Companion Energy, with a granularity of 5, 15 or 30 minutes or 1 hour."
+    }
+  },
+  "selector": {
+    "link_kind": {
+      "options": {
+        "electricity_import": "Electricity import (cumulative kWh)",
+        "electricity_export": "Electricity export (cumulative kWh)",
+        "gas": "Gas (m³ per interval)",
+        "heat": "Heat produced (kWh per interval)"
+      }
+    }
   }
 }

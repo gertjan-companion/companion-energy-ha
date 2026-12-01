@@ -9,6 +9,7 @@ A [Home Assistant](https://www.home-assistant.io/) custom integration for the [C
 - **Asset sensors** — power (kW), steering state, and state of charge (batteries) for every configured asset
 - **Telemetry service** — push power, energy counters, or SOC readings back to Companion Energy from automations
 - **Interval services** — upload energy, heat, or gas volume per interval
+- **Meter links** — upload a meter sensor (electricity counter, gas, heat) to an asset with no automations
 - **Steering automations** — apply CE setpoints to your hardware (see the [Huawei Solar setup guide](docs/huawei-solar-setup.md))
 
 ## Prerequisites
@@ -38,6 +39,18 @@ The Companion Energy icon and logo ship in `custom_components/companion_energy/b
 2. Search for **Companion Energy**
 3. Enter your API base URL (`https://api.companion.energy/v2`) and API key
 4. Select which customers to monitor
+
+## Meter links
+
+Under **Configure** on the integration, link a meter sensor to an asset and Home Assistant uploads it by itself. The sensor must total up (state class `total` or `total_increasing`).
+
+| Kind | Sensor unit | Sent as |
+|---|---|---|
+| Electricity import / export | energy (Wh, kWh, …) | cumulative counter to `/telemetry`, once per interval when it changed |
+| Gas | volume (m³, ft³, …) | m³ per interval to `/interval-data` (`gas_volume`) |
+| Heat | energy | thermal kWh per interval to `/interval-data` (`heat_energy`) |
+
+Gas and heat need an API integration on the asset with a granularity of 5, 15 or 30 minutes or 1 hour. They are computed from the recorder's 5-minute statistics, so missed intervals are sent after a restart. See the [P1 meter guide](docs/p1-meter-setup.md).
 
 ## Entities
 
