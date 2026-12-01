@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
 
-from custom_components.companion_energy.api_client import CompanionEnergyApiError
+from custom_components.companion_energy.api_client import (
+    CompanionEnergyApiError,
+    CompanionEnergyAuthError,
+)
 from custom_components.companion_energy.config_flow import CompanionEnergyOptionsFlow
 from custom_components.companion_energy.meter_link import (
     MeterLink,
     MeterLinkManager,
     interval_points,
 )
+from custom_components.companion_energy.sensor import MeterLinkStatusSensor
 
 T0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC).timestamp()
 CUSTOMER = "cust-1"
@@ -196,16 +199,65 @@ async def test_failed_interval_upload_is_resent_next_run(tmp_path):
     assert state["last_sent"] == T0
 
 
-async def test_manager_logs_upload_errors_instead_of_raising(tmp_path):
-    manager = MeterLinkManager(
-        HomeAssistant(str(tmp_path)), MagicMock(entry_id="e"), AsyncMock(), {}
-    )
-    link = SimpleNamespace(link={"entity_id": "sensor.gas", "asset_id": GAS})
+async def test_manager_records_upload_errors_instead_of_raising(tmp_path):
+    hass = HomeAssistant(str(tmp_path))
+    entry = MagicMock(entry_id="e")
+    manager = MeterLinkManager(hass, entry, AsyncMock(), {})
+    link, _, _ = _link(hass, AsyncMock(), "gas", "sensor.gas")
+    seen = []
+    link.async_add_listener(lambda: seen.append(link.last_error))
 
     async def fail():
-        raise CompanionEnergyApiError("boom")
+        raise CompanionEnergyApiError("HTTP 500")
 
     await manager._run(link, fail())
+
+    assert link.last_error == "HTTP 500"
+    assert link.last_error_at is not None
+    assert seen == ["HTTP 500"]
+    entry.async_start_reauth.assert_not_called()
+
+
+async def test_manager_asks_for_a_new_key_when_it_is_refused(tmp_path):
+    hass = HomeAssistant(str(tmp_path))
+    entry = MagicMock(entry_id="e")
+    manager = MeterLinkManager(hass, entry, AsyncMock(), {})
+    link, _, _ = _link(hass, AsyncMock())
+
+    async def refused():
+        raise CompanionEnergyAuthError("HTTP 401", status=401)
+
+    await manager._run(link, refused())
+
+    entry.async_start_reauth.assert_called_once_with(hass)
+    assert link.last_error == "HTTP 401"
+
+
+async def test_successful_upload_is_recorded_and_clears_the_error(tmp_path):
+    client = AsyncMock()
+    link, state, _ = _link(HomeAssistant(str(tmp_path)), client, "gas", "sensor.gas")
+    state["last_sent"] = T0
+    link.record_error("HTTP 503")
+    with patch.object(link, "_async_statistics", AsyncMock(return_value=rows(1, 1.5))):
+        await link.async_send_intervals(datetime.fromtimestamp(T0 + 330, UTC))
+    assert link.last_error is None
+    assert link.last_upload is not None
+    assert "last_upload" in state
+
+
+async def test_status_sensor_shows_the_link(tmp_path):
+    link, state, _ = _link(
+        HomeAssistant(str(tmp_path)), AsyncMock(), "gas", "sensor.gas"
+    )
+    state["last_upload"] = T0
+    link.record_error("HTTP 503")
+    sensor = MeterLinkStatusSensor(link)
+    assert sensor.name == "Gas upload"
+    assert sensor.unique_id == "companion_energy_link_l1"
+    assert sensor.device_info["identifiers"] == {("companion_energy", GRID)}
+    assert sensor.native_value == datetime.fromtimestamp(T0, UTC)
+    assert sensor.extra_state_attributes["source"] == "sensor.gas"
+    assert sensor.extra_state_attributes["last_error"] == "HTTP 503"
 
 
 async def test_manager_skips_interval_links_without_a_usable_api_integration(

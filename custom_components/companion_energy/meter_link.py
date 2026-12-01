@@ -30,7 +30,11 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.util.unit_conversion import EnergyConverter, VolumeConverter
 
-from .api_client import CompanionEnergyApiClient, CompanionEnergyApiError
+from .api_client import (
+    CompanionEnergyApiClient,
+    CompanionEnergyApiError,
+    CompanionEnergyAuthError,
+)
 from .const import DOMAIN
 
 if TYPE_CHECKING:
@@ -175,17 +179,47 @@ class MeterLink:
         self._client = api_client
         self.link = link
         self.kind = LINK_KINDS[link["kind"]]
-        self._state = state  # persisted: {"last_sent": epoch seconds}
+        # Persisted: {"last_sent": epoch, "last_upload": epoch}
+        self._state = state
         self._save = save
         self.step = step
+        self.last_error: str | None = None
+        self.last_error_at: datetime | None = None
+        self._listeners: list[Callable[[], None]] = []
 
     @property
     def last_sent(self) -> float | None:
         return self._state.get("last_sent")
 
+    @property
+    def last_upload(self) -> datetime | None:
+        """When the API last accepted an upload from this link."""
+        ts = self._state.get("last_upload")
+        return None if ts is None else datetime.fromtimestamp(ts, UTC)
+
+    def async_add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
+
+    def _notify(self) -> None:
+        for listener in list(self._listeners):
+            listener()
+
+    def record_error(self, error: str) -> None:
+        self.last_error = error
+        self.last_error_at = datetime.now(UTC)
+        self._notify()
+
     def _mark_sent(self, until: float) -> None:
         self._state["last_sent"] = until
         self._save()
+
+    def _mark_uploaded(self) -> None:
+        self._state["last_upload"] = datetime.now(UTC).timestamp()
+        self.last_error = None
+        self.last_error_at = None
+        self._save()
+        self._notify()
 
     async def async_send_counter(self) -> None:
         """Send the sensor's reading if it changed since the last one sent."""
@@ -212,6 +246,7 @@ class MeterLink:
                 field: kwh,
             },
         )
+        self._mark_uploaded()
         outcome = (result.get("results") or {}).get(field) or {}
         if outcome.get("success") is False:
             # Typically a reading not newer than one already stored (sent by
@@ -241,6 +276,7 @@ class MeterLink:
                 self.kind.direction,
                 points,
             )
+            self._mark_uploaded()
         if settled > since:
             self._mark_sent(settled)
 
@@ -373,7 +409,13 @@ class MeterLinkManager:
     async def _run(self, meter: MeterLink, upload) -> None:
         try:
             await upload
+        except CompanionEnergyAuthError as exc:
+            # The key was revoked or replaced: ask for a new one. Re-entering
+            # it reloads the entry, and the links resume where they left off.
+            meter.record_error(str(exc))
+            self._entry.async_start_reauth(self.hass)
         except CompanionEnergyApiError as exc:
+            meter.record_error(str(exc))
             # Interval links resend from the last interval sent; counter links
             # send the then-latest reading. Nothing is lost by waiting a run.
             _LOGGER.warning(
