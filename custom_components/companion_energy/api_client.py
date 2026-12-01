@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import aiohttp
@@ -15,6 +16,16 @@ from .const import (
     API_PATH_TELEMETRY,
     SETPOINT_SCHEDULE_LIMIT,
 )
+
+# Statuses the API asks to retry: 503 means a write could not be confirmed,
+# 429 that the client is going too fast. Both may carry Retry-After.
+RETRY_STATUSES = (429, 503)
+RETRY_ATTEMPTS = 3
+RETRY_BACKOFF_SECONDS = 2.0
+RETRY_AFTER_MAX_SECONDS = 60.0
+# Points per interval-data request. The API sets no limit of its own; this
+# keeps a catch-up or backfill of weeks of 5-minute points to sane requests.
+MAX_POINTS_PER_REQUEST = 1000
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +54,7 @@ class CompanionEnergyApiClient:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._session = session
+        self._sleep = asyncio.sleep
 
     # ------------------------------------------------------------------
     # Public methods
@@ -139,43 +151,96 @@ class CompanionEnergyApiClient:
         direction: str,
         points: list[dict],
     ) -> dict:
+        """POST one series, in requests of at most MAX_POINTS_PER_REQUEST points.
+
+        Chunks go in order, so a later chunk never lands before an earlier one.
+        Re-sending a timestamp overwrites it, which makes the upload safe to
+        retry. Returns the last response, with ``points_stored`` summed.
+        """
         path = API_PATH_INTERVAL_DATA.format(customer_id=customer_id, asset_id=asset_id)
-        return await self._request(
-            "POST",
-            path,
-            json={
-                "series": [
-                    {"type": series_type, "direction": direction, "points": points}
-                ]
-            },
-        )
+        result: dict = {}
+        stored = 0
+        for start in range(0, len(points), MAX_POINTS_PER_REQUEST):
+            chunk = points[start : start + MAX_POINTS_PER_REQUEST]
+            result = await self._request(
+                "POST",
+                path,
+                json={
+                    "series": [
+                        {"type": series_type, "direction": direction, "points": chunk}
+                    ]
+                },
+                idempotent=True,
+            )
+            for series in result.get("series") or []:
+                stored += series.get("points_stored") or 0
+        if result.get("series"):
+            result = {**result, "points_stored": stored}
+        return result
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    async def _request(self, method: str, path: str, **kwargs) -> dict:
+    async def _request(
+        self, method: str, path: str, *, idempotent: bool = False, **kwargs
+    ) -> dict:
+        """Send a request, retrying what the API or the network says to retry.
+
+        429 and 503 are retried for every request: the API either did not take
+        the write or asks to slow down. A timeout or dropped connection is only
+        retried for reads and for writes that are safe to repeat
+        (*idempotent*): a telemetry reading that did arrive would be refused
+        the second time, as not after the last stored value.
+        """
         url = self._base_url + path
         headers = {"Authorization": f"Bearer {self._api_key}"}
+        retry_network = idempotent or method == "GET"
+        for attempt in range(1, RETRY_ATTEMPTS + 1):
+            last = attempt == RETRY_ATTEMPTS
+            try:
+                async with self._session.request(
+                    method, url, headers=headers, **kwargs
+                ) as resp:
+                    if resp.status in (401, 403):
+                        _LOGGER.error(
+                            "Auth error HTTP %s on %s %s", resp.status, method, url
+                        )
+                        raise CompanionEnergyAuthError(
+                            f"Authentication failed: HTTP {resp.status} on {method} {url}",
+                            status=resp.status,
+                        )
+                    if resp.status in RETRY_STATUSES and not last:
+                        delay = _retry_delay(resp.headers.get("Retry-After"), attempt)
+                        _LOGGER.debug(
+                            "HTTP %s on %s %s, retrying in %.1fs",
+                            resp.status,
+                            method,
+                            url,
+                            delay,
+                        )
+                        await self._sleep(delay)
+                        continue
+                    if resp.status >= 400:
+                        raise CompanionEnergyApiError(
+                            f"HTTP {resp.status} for {method} {url}",
+                            status=resp.status,
+                        )
+                    return await resp.json()
+            except CompanionEnergyApiError:
+                raise
+            except (aiohttp.ClientError, TimeoutError) as exc:
+                if not retry_network or last:
+                    raise CompanionEnergyApiError(f"Connection error: {exc}") from exc
+                await self._sleep(_retry_delay(None, attempt))
+        raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _retry_delay(retry_after: str | None, attempt: int) -> float:
+    """Seconds to wait: the server's Retry-After if it gave one, else backoff."""
+    if retry_after is not None:
         try:
-            async with self._session.request(
-                method, url, headers=headers, **kwargs
-            ) as resp:
-                if resp.status in (401, 403):
-                    _LOGGER.error(
-                        "Auth error HTTP %s on %s %s", resp.status, method, url
-                    )
-                    raise CompanionEnergyAuthError(
-                        f"Authentication failed: HTTP {resp.status} on {method} {url}",
-                        status=resp.status,
-                    )
-                if resp.status >= 400:
-                    raise CompanionEnergyApiError(
-                        f"HTTP {resp.status} for {method} {url}",
-                        status=resp.status,
-                    )
-                return await resp.json()
-        except CompanionEnergyApiError:
-            raise
-        except aiohttp.ClientError as exc:
-            raise CompanionEnergyApiError(f"Connection error: {exc}") from exc
+            return min(max(float(retry_after), 0.0), RETRY_AFTER_MAX_SECONDS)
+        except ValueError:
+            pass  # an HTTP date: rare, fall back to backoff
+    return RETRY_BACKOFF_SECONDS * 2 ** (attempt - 1)
