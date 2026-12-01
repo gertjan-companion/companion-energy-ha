@@ -175,6 +175,48 @@ class CompanionEnergyConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="select_customers", data_schema=schema, errors=errors
         )
 
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
+        """The API refused the key: ask for a new one."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            api_key = user_input[CONF_API_KEY].strip()
+            if not _API_KEY_RE.match(api_key):
+                errors[CONF_API_KEY] = "invalid_auth"
+            else:
+                async with aiohttp.ClientSession() as session:
+                    client = CompanionEnergyApiClient(
+                        entry.data[CONF_BASE_URL], api_key, session
+                    )
+                    try:
+                        await client.get_customers()
+                    except CompanionEnergyAuthError:
+                        errors[CONF_API_KEY] = "invalid_auth"
+                    except CompanionEnergyApiError:
+                        errors["base"] = "cannot_connect"
+                    else:
+                        return self.async_update_reload_and_abort(
+                            entry, data={**entry.data, CONF_API_KEY: api_key}
+                        )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_API_KEY): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    )
+                }
+            ),
+            errors=errors,
+        )
+
     def _create_entry(self, selected_ids: list[str]) -> ConfigFlowResult:
         selected_customers = [c for c in self._all_customers if c["id"] in selected_ids]
         return self.async_create_entry(

@@ -19,6 +19,13 @@
         "data": {
           "customers": "Customers"
         }
+      },
+      "reauth_confirm": {
+        "title": "Companion Energy API key refused",
+        "description": "The Companion Energy API no longer accepts the API key, for example because it was revoked. Create a new key in the Companion Energy dashboard under Customer → API Keys and enter it here.",
+        "data": {
+          "api_key": "API Key"
+        }
       }
     },
     "error": {
@@ -31,7 +38,8 @@
     },
     "abort": {
       "already_configured": "This API key is already configured.",
-      "no_customers": "No customers found for this API key."
+      "no_customers": "No customers found for this API key.",
+      "reauth_successful": "The API key was updated."
     }
   },
   "options": {

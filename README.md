@@ -50,6 +50,10 @@ Under **Configure** on the integration, link a meter sensor to an asset and Home
 | Gas | volume (m³, ft³, …) | m³ per interval to `/interval-data` (`gas_volume`) |
 | Heat | energy | thermal kWh per interval to `/interval-data` (`heat_energy`) |
 
+Each link adds an upload sensor to the asset's device, e.g. `sensor.home_gas_upload`: a timestamp of the last upload the API accepted, with `source`, `last_error` and `last_error_at` attributes. Use it to alert when uploads stop.
+
+If the API refuses the key (revoked, replaced), Home Assistant asks for a new one under **Settings → Devices & Services**. Entering it resumes the uploads where they stopped.
+
 Gas and heat need an API integration on the asset with a granularity of 5, 15 or 30 minutes or 1 hour. They are computed from the recorder's 5-minute statistics, so missed intervals are sent after a restart. See the [P1 meter guide](docs/p1-meter-setup.md).
 
 ## Entities

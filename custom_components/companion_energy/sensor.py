@@ -22,12 +22,27 @@ if TYPE_CHECKING:
 
     from .coordinator import CompanionEnergyAssetCoordinator
 
+from homeassistant.helpers.device_registry import DeviceInfo
+
 from .const import (
     ASSET_TYPE_BATTERY,
     DATA_ASSET_COORDINATORS,
+    DATA_METER_LINKS,
     DOMAIN,
 )
 from .entity_base import CompanionEnergyEntity
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from .meter_link import MeterLink
+
+LINK_KIND_NAMES = {
+    "electricity_import": "Electricity import upload",
+    "electricity_export": "Electricity export upload",
+    "gas": "Gas upload",
+    "heat": "Heat upload",
+}
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,6 +76,10 @@ async def async_setup_entry(
             )
             if asset_type == ASSET_TYPE_BATTERY:
                 entities.append(AssetSOCSensor(coordinator, uuid, name, asset_type))
+
+    meter_links = entry_data.get(DATA_METER_LINKS)
+    if meter_links is not None:
+        entities.extend(MeterLinkStatusSensor(link) for link in meter_links.links)
 
     async_add_entities(entities, update_before_add=False)
 
@@ -187,3 +206,35 @@ class AssetSOCSensor(CompanionEnergyEntity, SensorEntity, RestoreEntity):
         if soc_from_coordinator is not None:
             self._soc = soc_from_coordinator * 100  # API uses 0-1, HA expects %
         return self._soc
+
+
+class MeterLinkStatusSensor(SensorEntity):
+    """When a linked meter was last uploaded, and the last error since."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:cloud-upload"
+    _attr_should_poll = False
+
+    def __init__(self, link: MeterLink) -> None:
+        self._link = link
+        config = link.link
+        self._attr_unique_id = f"{DOMAIN}_link_{config['id']}"
+        self._attr_name = LINK_KIND_NAMES.get(config["kind"], "Upload")
+        # Joins the asset's device, which the asset sensors create.
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, config["asset_id"])})
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(self._link.async_add_listener(self.async_write_ha_state))
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self._link.last_upload
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "source": self._link.link["entity_id"],
+            "last_error": self._link.last_error,
+            "last_error_at": self._link.last_error_at,
+        }
