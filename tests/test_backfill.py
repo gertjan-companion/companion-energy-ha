@@ -46,6 +46,19 @@ def test_hours_are_spread_until_five_minute_statistics_take_over():
     ]
 
 
+def test_recent_range_uses_five_minute_statistics_inside_the_hour():
+    # 02:05-02:20, with 5-minute rows from 02:00 as the action fetches them
+    # (one period before the start), and no hourly row for 02:00 yet.
+    short = [row for row in SHORT if row["start"] >= T + 7200]
+    points = backfill_points(HOURS[:3], short, 300, T + 7500, T + 8400)
+
+    assert points == [
+        {"timestamp_utc": _stamp(T + 7500), "value": pytest.approx(0.1)},
+        {"timestamp_utc": _stamp(T + 7800), "value": 0},
+        {"timestamp_utc": _stamp(T + 8100), "value": pytest.approx(0.2)},
+    ]
+
+
 def test_quarter_hours_and_bounds():
     points = backfill_points(HOURS, [], 900, T + 600, T + 3600 + 1000)
     # Starts at the first whole quarter from 00:10, ends before 01:16's quarter.

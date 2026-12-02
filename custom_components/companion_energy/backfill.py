@@ -33,10 +33,16 @@ def backfill_points(
     amounts become 0; hours or periods after a gap are left out.
     """
     start, end = _ceil(start, step), end // step * step
-    # 5-minute amounts start one period after the first row.
-    cutoff = (
-        _ceil(short_rows[0]["start"] + STATISTICS_PERIOD, HOUR) if short_rows else end
-    )
+    # 5-minute amounts start one period after the first row. When they cover
+    # the whole range, use them throughout: the current hour has no hourly
+    # row yet. Otherwise switch over at a whole hour, so no hour is half
+    # spread and half real.
+    if not short_rows:
+        cutoff = end
+    elif short_rows[0]["start"] + STATISTICS_PERIOD <= start:
+        cutoff = start
+    else:
+        cutoff = _ceil(short_rows[0]["start"] + STATISTICS_PERIOD, HOUR)
     cutoff = min(max(cutoff, start), end)
 
     points = []

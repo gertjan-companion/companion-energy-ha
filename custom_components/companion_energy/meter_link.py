@@ -262,9 +262,10 @@ class MeterLink:
     async def async_send_intervals(self, now: datetime) -> None:
         """Send every finished interval since the last one sent."""
         if self.last_sent is None:
-            # A new link starts at the current interval; history is a backfill.
-            self._mark_sent(now.timestamp() // self.step * self.step)
-            return
+            # A new link starts with the interval that just ended: the link was
+            # added during it, and an automation it replaces may not have sent
+            # it. Re-sending a timestamp overwrites it. Older history is a backfill.
+            self._mark_sent(now.timestamp() // self.step * self.step - self.step)
         since = self.last_sent
         rows = await self._async_statistics(since - STATISTICS_PERIOD)
         points, settled = interval_points(rows, self.step, since)

@@ -262,6 +262,10 @@ class CompanionEnergyOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         assets = self._assets()
+        if not assets:
+            # Saving a link reloads the entry; until its assets are back there is
+            # nothing to pick from.
+            return self.async_abort(reason="assets_not_loaded")
         errors: dict[str, str] = {}
 
         if user_input is not None:
